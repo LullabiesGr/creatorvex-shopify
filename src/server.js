@@ -85,7 +85,7 @@ async function graphqlWithToken(shop,access_token,query,variables){
   if(r.errors?.length||!r.data)throw new Error("Shopify product query failed");
   return r.data;
 }
-const showcaseDefaults={autoplay:false,loop:true,heading:"See it in action",size:"compact"};
+const showcaseDefaults={autoplay:false,loop:true,heading:"See it in action",size:"compact",layout:"carousel"};
 app.get("/api/showcase-settings",async(req,res)=>{
  const d=await admin(req,'{currentAppInstallation{id metafield(namespace:"creatorvex",key:"display_settings"){value}}}');
  let saved={};try{saved=JSON.parse(d.currentAppInstallation.metafield?.value||"{}")}catch{}
@@ -93,8 +93,8 @@ app.get("/api/showcase-settings",async(req,res)=>{
 });
 app.post("/api/showcase-settings",async(req,res)=>{
  const b=req.body||{};
- if(typeof b.autoplay!=="boolean"||typeof b.loop!=="boolean"||typeof b.heading!=="string"||b.heading.length>80||!["compact","medium"].includes(b.size))throw fail(400,"Invalid display settings.");
- const settings={autoplay:b.autoplay,loop:b.loop,heading:b.heading,size:b.size};
+ if(typeof b.autoplay!=="boolean"||typeof b.loop!=="boolean"||typeof b.heading!=="string"||b.heading.length>80||!["compact","medium"].includes(b.size)||!layouts.includes(b.layout))throw fail(400,"Invalid display settings.");
+ const settings={autoplay:b.autoplay,loop:b.loop,heading:b.heading,size:b.size,layout:b.layout};
  const d=await admin(req,"{currentAppInstallation{id}}");
  const result=await admin(req,"mutation($m:[MetafieldsSetInput!]!){metafieldsSet(metafields:$m){userErrors{message}}}",{m:[{ownerId:d.currentAppInstallation.id,namespace:"creatorvex",key:"display_settings",type:"json",value:JSON.stringify(settings)}]});
  if(result.metafieldsSet.userErrors.length)throw fail(400,result.metafieldsSet.userErrors[0].message);
