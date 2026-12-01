@@ -26,6 +26,11 @@
   root.querySelector("[data-cvx-next]").addEventListener("click",()=>track.scrollBy({left:step(),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));
   if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(()=>{if(!root.isConnected){observer.disconnect();return}sync()});observer.observe(track)}
   sync();
+  if(root.dataset.autoplay==="true"&&!matchMedia("(prefers-reduced-motion: reduce)").matches&&typeof IntersectionObserver!=="undefined"){
+   const first=items[0],preview=document.createElement("video");preview.muted=true;preview.defaultMuted=true;preview.playsInline=true;preview.loop=root.dataset.loop==="true";preview.preload="none";preview.setAttribute("aria-hidden","true");preview.className="cvx-inline-preview";first.prepend(preview);
+   const observer=new IntersectionObserver(entries=>{if(!root.isConnected){observer.disconnect();preview.pause();return}for(const entry of entries){if(entry.isIntersecting&&!dialog.open){if(!preview.src)preview.src=first.dataset.video;preview.play().catch(()=>{})}else preview.pause()}},{threshold:.6});observer.observe(first);
+   items.forEach(b=>b.addEventListener("click",()=>preview.pause()));dialog.addEventListener("close",()=>{if(first.getBoundingClientRect().top>=0&&first.getBoundingClientRect().bottom<=innerHeight)preview.play().catch(()=>{})});
+  }
  }
  let entitlement=null;
  function checkAccess(){
