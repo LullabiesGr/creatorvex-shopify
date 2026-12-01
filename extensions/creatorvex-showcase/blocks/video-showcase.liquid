@@ -2,7 +2,7 @@
 {% assign showcase_heading = display_settings.heading | default: block.settings.heading %}
 {% assign showcase = product.metafields["$app:showcase"].video_showcase.value %}
 {% if product and showcase.videos.size > 0 %}
-  <section class="cvx-showcase" hidden data-cvx-showcase data-autoplay="{{ display_settings.autoplay }}" data-loop="{{ display_settings.loop }}" data-size="{{ display_settings.size | default: 'compact' }}" data-cvx-design="{{ request.design_mode }}" data-layout="{{ showcase.layout | escape }}" aria-label="{{ showcase_heading | escape }}" {{ block.shopify_attributes }}>
+  <section class="cvx-showcase" hidden data-cvx-showcase data-autoplay="{{ display_settings.autoplay }}" data-loop="{{ display_settings.loop }}" data-size="{{ display_settings.size | default: 'compact' }}" data-cvx-design="{{ request.design_mode }}" data-layout="{{ display_settings.layout | default: showcase.layout | escape }}" aria-label="{{ showcase_heading | escape }}" {{ block.shopify_attributes }}>
     {% if showcase_heading != blank %}<h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>{% endif %}
     {% if block.settings.disclose_ai %}<p class="cvx-disclosure">AI-generated product visuals</p>{% endif %}
     <div class="cvx-track" role="list">
