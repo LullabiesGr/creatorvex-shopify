@@ -1,0 +1,32 @@
+name = "CreatorVex AI Video Ads"
+client_id = "311d39d765aacf944345ba6a06e589db"
+application_url = "https://creatorvex-shopify.onrender.com"
+embedded = true
+
+[access_scopes]
+scopes = "read_products,write_products,write_files,write_app_proxy"
+
+[auth]
+redirect_urls = ["https://creatorvex-shopify.onrender.com/"]
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled"]
+uri = "/webhooks"
+
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "/webhooks"
+
+[product.metafields.showcase.video_showcase]
+name = "CreatorVex video showcase"
+description = "Approved product video display configuration"
+type = "json"
+
+# Storefront entitlement check; merge into the linked app configuration before release.
+[app_proxy]
+url = "/proxy"
+subpath = "creatorvex"
+prefix = "apps"
