@@ -1,0 +1,21 @@
+name = "CreatorVex AI Video Ads"
+client_id = "REPLACE_WITH_CLIENT_ID"
+application_url = "https://your-render-service.onrender.com"
+embedded = true
+
+[access_scopes]
+scopes = "read_products"
+
+[auth]
+redirect_urls = ["https://your-render-service.onrender.com/"]
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled"]
+uri = "/webhooks"
+
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "/webhooks"

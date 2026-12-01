@@ -1,0 +1,146 @@
+import express from "express";
+import jwt from "jsonwebtoken";
+import pg from "pg";
+import {createHmac,timingSafeEqual} from "node:crypto";
+import {readFile} from "node:fs/promises";
+import {makeConcepts,makePrompt,submitVideo,getVideo,normalizeStatus,jsonRequest} from "./providers.js";
+const app=express(), {Pool}=pg;
+const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL","ALLOWED_SHOPS"];
+for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
+const db=new Pool({connectionString:process.env.DATABASE_URL,max:8});
+const shops=new Set(process.env.ALLOWED_SHOPS.split(",").map(s=>s.trim().toLowerCase()).filter(Boolean));
+const shopPattern=/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const limit=(name,fallback)=>{const n=Number(process.env[name]||fallback);return Number.isSafeInteger(n)&&n>0?n:fallback};
+const fail=(code,message)=>Object.assign(new Error(message),{code,statusCode:code});
+app.disable("x-powered-by");
+app.use((req,res,next)=>{res.set({"X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Cache-Control":"no-store"});next()});
+app.get("/health",async(req,res)=>{try{await db.query("select 1 from creatorvex.jobs limit 1");res.json({ok:true})}catch{res.status(503).json({ok:false})}});
+app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(req,res)=>{
+  if(!Buffer.isBuffer(req.body))return res.sendStatus(400);
+  const mac=createHmac("sha256",process.env.SHOPIFY_API_SECRET).update(req.body).digest();
+  const supplied=Buffer.from(req.get("X-Shopify-Hmac-Sha256")||"","base64");
+  if(mac.length!==supplied.length||!timingSafeEqual(mac,supplied))return res.sendStatus(401);
+  const shop=(req.get("X-Shopify-Shop-Domain")||"").toLowerCase(),topic=req.get("X-Shopify-Topic");
+  if(!shopPattern.test(shop))return res.sendStatus(400);
+  // No customer or order data is collected. Delete stored product history at shop redact.
+  if(topic==="shop/redact")await db.query("delete from creatorvex.concept_sets where shop=$1",[shop]);
+  return res.sendStatus(200);
+});
+app.use(express.json({limit:"32kb"}));
+app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
+app.get("/",async(req,res)=>{
+  const key=process.env.SHOPIFY_API_KEY;
+  if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
+  const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
+  res.set("Content-Security-Policy","frame-ancestors https://admin.shopify.com "+(shop?"https://"+shop:"https://*.myshopify.com")+";");
+  res.type("html").send((await readFile(new URL("../public/index.html",import.meta.url),"utf8")).replace("__SHOPIFY_API_KEY__",key));
+});
+app.use("/api",(req,res,next)=>{
+  try{
+    const token=(req.get("Authorization")||"").match(/^Bearer (\S+)$/i)?.[1];
+    if(!token)throw Error();
+    const p=jwt.verify(token,process.env.SHOPIFY_API_SECRET,{algorithms:["HS256"],audience:process.env.SHOPIFY_API_KEY,clockTolerance:5});
+    if(typeof p!=="object"||!Number.isFinite(p.exp)||!Number.isFinite(p.nbf)||!p.sub)throw Error();
+    const dest=new URL(p.dest),iss=new URL(p.iss),shop=dest.hostname;
+    if(dest.protocol!=="https:"||iss.protocol!=="https:"||dest.origin!==iss.origin||!shopPattern.test(shop)||dest.pathname!=="/"||iss.pathname!=="/admin")throw Error();
+    if(!shops.has(shop))return res.status(403).json({error:"This store is not enabled for the private pilot."});
+    req.shop=shop;req.token=token;next();
+  }catch{res.set("X-Shopify-Retry-Invalid-Session-Request","1").status(401).json({error:"Open CreatorVex inside Shopify Admin."})}
+});
+async function admin(req,query,variables){
+  const base="https://"+req.shop;
+  const {access_token}=await jsonRequest(base+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY,client_secret:process.env.SHOPIFY_API_SECRET,grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:online-access-token"})});
+  if(!access_token)throw new Error("Shopify token exchange failed");
+  const r=await jsonRequest(base+"/admin/api/"+(process.env.SHOPIFY_API_VERSION||"2026-10")+"/graphql.json",{method:"POST",headers:{"Content-Type":"application/json","X-Shopify-Access-Token":access_token},body:JSON.stringify({query,variables})});
+  if(r.errors?.length||!r.data)throw new Error("Shopify product query failed");
+  return r.data;
+}
+const productFields="id title description vendor productType images(first:3){nodes{url}}";
+function cleanProduct(p){
+  const images=(p.images?.nodes||[]).map(x=>x.url).filter(x=>{try{const u=new URL(x);return u.protocol==="https:"&&u.hostname==="cdn.shopify.com"}catch{return false}});
+  return {id:p.id,title:p.title,description:(p.description||"").slice(0,4000),vendor:p.vendor,productType:p.productType,images};
+}
+app.get("/api/products",async(req,res)=>{
+  const after=typeof req.query.after==="string"?req.query.after:null;
+  const query=typeof req.query.q==="string"?req.query.q.slice(0,120):null;
+  const data=await admin(req,"query($after:String,$q:String){products(first:24,after:$after,query:$q){nodes{"+productFields+"}pageInfo{hasNextPage endCursor}}}",{after,q:query});
+  res.json({products:data.products.nodes.map(cleanProduct),pageInfo:data.products.pageInfo});
+});
+async function reserve(shop,fn){
+  const client=await db.connect();
+  try{await client.query("begin");await client.query("select pg_advisory_xact_lock(hashtext($1))",[shop]);const result=await fn(client);await client.query("commit");return result}
+  catch(e){await client.query("rollback");throw e}finally{client.release()}
+}
+app.post("/api/concepts",async(req,res)=>{
+  const id=req.body?.productId;
+  if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
+  const {product:p}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
+  if(!p)throw fail(404,"Product not found.");
+  const product=cleanProduct(p);if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");
+  const setId=await reserve(req.shop,async c=>{
+    const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.concept_sets where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
+    if(r.n>=limit("DAILY_CONCEPT_LIMIT",20))throw fail(429,"Daily concept limit reached.");
+    const {rows:[row]}=await c.query("insert into creatorvex.concept_sets(shop,product) values($1,$2) returning id",[req.shop,JSON.stringify(product)]);return row.id
+  });
+  const concepts=await makeConcepts(product);
+  await db.query("update creatorvex.concept_sets set concepts=$1 where id=$2 and shop=$3",[JSON.stringify(concepts),setId,req.shop]);
+  res.json({id:setId,product,concepts});
+});
+const publicJob="id,status,video_url,error,created_at,updated_at,concept_index";
+app.get("/api/jobs",async(req,res)=>{
+  const {rows}=await db.query("select j.id,j.status,j.video_url,j.error,j.created_at,j.updated_at,j.concept_index,c.product->>'title' as product_title,c.concepts->j.concept_index->>'title' as concept_title from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.shop=$1 order by j.created_at desc limit 50",[req.shop]);res.json({jobs:rows})
+});
+app.post("/api/jobs",async(req,res)=>{
+  const {conceptSetId,conceptIndex,idempotencyKey}=req.body||{};
+  if(!uuid.test(conceptSetId||"")||!uuid.test(idempotencyKey||"")||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3)throw fail(400,"Invalid selection.");
+  const {job,set,existing}=await reserve(req.shop,async c=>{
+    const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
+    if(previous.rows[0])return {job:previous.rows[0],existing:true};
+    const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
+    if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
+    const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
+    if(r.n>=limit("DAILY_VIDEO_LIMIT",3))throw fail(429,"Daily video limit reached.");
+    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status) values($1,$2,$3,$4,'submitting') returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey]);return {job,set,existing:false}
+  });
+  if(existing)return res.json(job);
+  let prompt;
+  try{prompt=await makePrompt(set.product,set.concepts[conceptIndex])}
+  catch{await db.query("update creatorvex.jobs set status='failed',error='Prompt generation failed',updated_at=now() where id=$1 and shop=$2",[job.id,req.shop]);throw fail(502,"Prompt generation failed. No video was submitted.")}
+  await db.query("update creatorvex.jobs set prompt=$1,updated_at=now() where id=$2 and shop=$3",[prompt,job.id,req.shop]);
+  try{
+    const r=await submitVideo(set.product,prompt);
+    if(typeof r.request_id!=="string"||!r.request_id)throw Error("Missing request ID");
+    const state=normalizeStatus(r)||{status:"queued",video_url:null,error:null};
+    const {rows:[row]}=await db.query("update creatorvex.jobs set provider_id=$1,status=$2,video_url=$3,error=$4,updated_at=now() where id=$5 and shop=$6 returning "+publicJob,[r.request_id,state.status,state.video_url,state.error,job.id,req.shop]);
+    res.status(202).json(row)
+  }catch{
+    await db.query("update creatorvex.jobs set status='submission_unknown',error='Submission could not be confirmed; do not retry automatically.',updated_at=now() where id=$1 and shop=$2",[job.id,req.shop]);
+    res.status(502).json({error:"Video submission could not be confirmed. Check My Creations before trying again."})
+  }
+});
+app.get("/api/jobs/:id",async(req,res)=>{
+  if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
+  const {rows:[job]}=await db.query("select "+publicJob+",provider_id from creatorvex.jobs where id=$1 and shop=$2",[req.params.id,req.shop]);
+  if(!job)throw fail(404,"Creation not found.");
+  if(job.status==="submitting"&&Date.now()-new Date(job.updated_at).getTime()>180000){
+    const {rows:[row]}=await db.query("update creatorvex.jobs set status='submission_unknown',error='Submission interrupted; check with support.',updated_at=now() where id=$1 and shop=$2 and status='submitting' returning "+publicJob,[job.id,req.shop]);
+    if(row)return res.json(row);
+  }
+  if(job.provider_id&&["queued","in_progress"].includes(job.status)){
+    try{
+      const state=normalizeStatus(await getVideo(job.provider_id));
+      if(state){
+        const {rows:[row]}=await db.query("update creatorvex.jobs set status=$1,video_url=$2,error=$3,updated_at=now() where id=$4 and shop=$5 and status in ('queued','in_progress') returning "+publicJob,[state.status,state.video_url,state.error,job.id,req.shop]);if(row)return res.json(row);
+      }
+    }catch{ /* Temporary polling failure: retain state, retry on next poll. */ }
+  }
+  delete job.provider_id;res.json(job)
+});
+app.use((err,req,res,next)=>{
+  if(res.headersSent)return next(err);
+  const code=Number.isInteger(err.statusCode)&&err.statusCode>=400&&err.statusCode<600?err.statusCode:500;
+  console.error("Request failed",req.method,req.path,code);
+  res.status(code).json({error:code===500?"Something went wrong. Please try again.":err.message})
+});
+app.listen(Number(process.env.PORT)||3000,"0.0.0.0",()=>console.log("CreatorVex ready"));
