@@ -17,3 +17,10 @@
 .cvx-showcase[data-layout=stories] .cvx-preview{aspect-ratio:1}
 .cvx-nav{justify-content:flex-start;margin-top:4px}
 .cvx-nav button{padding:3px 10px;border-radius:20px;font-size:14px}
+
+.cvx-inline-preview{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.cvx-showcase[data-size=medium]{max-width:520px}
+.cvx-showcase[data-size=medium][data-layout=carousel] .cvx-track{grid-auto-columns:clamp(100px,30%,140px)}
+.cvx-showcase[data-size=medium][data-layout=grid] .cvx-track,.cvx-showcase[data-size=medium][data-layout=featured] .cvx-track{grid-template-columns:repeat(auto-fill,minmax(100px,140px))}
+.cvx-showcase[data-size=medium] .cvx-preview{max-height:190px}
+.cvx-showcase[data-size=medium][data-layout=stories] .cvx-track{grid-auto-columns:84px}
