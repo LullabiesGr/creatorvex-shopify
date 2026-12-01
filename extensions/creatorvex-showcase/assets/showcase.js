@@ -27,7 +27,22 @@
   if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(()=>{if(!root.isConnected){observer.disconnect();return}sync()});observer.observe(track)}
   sync();
  }
- const scan=()=>document.querySelectorAll("[data-cvx-showcase]").forEach(init);
+ let entitlement=null;
+ function checkAccess(){
+  if(!entitlement)entitlement=fetch("/apps/creatorvex/showcase-access",{credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>r.ok?r.json():null).then(x=>x?.pro===true).catch(()=>false);
+  return entitlement;
+ }
+ async function scan(){
+  const roots=[...document.querySelectorAll("[data-cvx-showcase]")];if(!roots.length)return;
+  const allowed=await checkAccess();
+  for(const root of roots){
+   if(!root.isConnected)continue;
+   if(!allowed){root.hidden=true;continue}
+   root.querySelectorAll("[data-cvx-src]").forEach(img=>{if(!img.src)img.src=img.dataset.cvxSrc});
+   root.hidden=false;init(root);
+  }
+  document.querySelectorAll("[data-cvx-plan-note]").forEach(n=>{n.hidden=allowed});
+ }
  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",scan,{once:true});else scan();
  document.addEventListener("shopify:section:load",scan);
 })();

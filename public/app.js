@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
 let creditBalance=null;
+async function openPlans(){const panel=$("plans");panel.hidden=false;$("planStatus").textContent="Checking your Shopify plan…";$("planLink").hidden=true;$("planUnavailable").hidden=true;panel.scrollIntoView({block:"start"});try{const b=await api("billing");$("planStatus").textContent=!b.available?"Shopify billing verification unavailable":b.pro?(b.trialEndsAt?"CreatorVex Pro trial until "+new Date(b.trialEndsAt).toLocaleDateString():"CreatorVex Pro active"):"Current plan: Free";if(b.pricingUrl){$("planLink").href=b.pricingUrl;$("planLink").hidden=false}else $("planUnavailable").hidden=false}catch{$("planStatus").textContent="Unable to verify Shopify billing";$("planUnavailable").hidden=false}}
 async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
 const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
@@ -99,6 +100,7 @@ async function openShowcase(job,card){
  const panel=node("section",null,"cvx-showcase-settings");panel.append(loading("Loading product showcase…"));card.append(panel);
  try{
   const state=await api("jobs/"+job.id+"/showcase");
+  if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $6.99/month, 7-day Shopify trial.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
   const labels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
   const select=node("select");for(const [value,label] of Object.entries(labels)){const o=node("option",label);o.value=value;select.append(o)}select.value=state.layout;
   const field=node("label","Product showcase layout");field.append(select);
@@ -168,4 +170,4 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
+$("plansBtn").onclick=openPlans;$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();

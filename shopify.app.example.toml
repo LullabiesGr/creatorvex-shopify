@@ -4,7 +4,7 @@ application_url = "https://your-render-service.onrender.com"
 embedded = true
 
 [access_scopes]
-scopes = "read_products,write_products,write_files"
+scopes = "read_products,write_products,write_files,write_app_proxy"
 
 [auth]
 redirect_urls = ["https://your-render-service.onrender.com/"]
@@ -24,3 +24,9 @@ uri = "/webhooks"
 name = "CreatorVex video showcase"
 description = "Approved product video display configuration"
 type = "json"
+
+# Storefront entitlement check; merge into the linked app configuration before release.
+[app_proxy]
+url = "/proxy"
+subpath = "creatorvex"
+prefix = "apps"

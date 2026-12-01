@@ -1,5 +1,6 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
 import {stageVideo} from "./publish.js";
+import {createBilling,pricingUrl,proxyShop} from "./billing.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
 import express from "express";
@@ -12,6 +13,7 @@ const app=express(), {Pool}=pg;
 const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL"];
 for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
 const db=new Pool({connectionString:process.env.DATABASE_URL,max:8});
+const billing=createBilling();
 const shopPattern=/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const limit=(name,fallback)=>{const n=Number(process.env[name]||fallback);return Number.isSafeInteger(n)&&n>0?n:fallback};
@@ -42,6 +44,15 @@ app.get("/",async(req,res)=>{
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
   res.set("Content-Security-Policy","frame-ancestors https://admin.shopify.com "+(shop?"https://"+shop:"https://*.myshopify.com")+";");
   res.type("html").send((await readFile(new URL("../public/index.html",import.meta.url),"utf8")).replace("__SHOPIFY_API_KEY__",key));
+});
+// Public storefront access is bound to Shopify's signed app-proxy request.
+app.get("/proxy/showcase-access",async(req,res)=>{
+ const shop=proxyShop(req.originalUrl,process.env.SHOPIFY_API_SECRET.trim());
+ if(!shop)return res.status(401).json({pro:false});
+ const {rows:[account]}=await db.query("select shopify_id from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);
+ if(!account)return res.json({pro:false});
+ const state=await billing.status(account.shopify_id);
+ res.json({pro:state.pro});
 });
 app.use("/api",(req,res,next)=>{
   try{
@@ -89,6 +100,17 @@ async function shopProfile(req){
  const {shop}=await admin(req,"query { shop { id name email myshopifyDomain } }",{});
  return shop;
 }
+async function currentPlan(req,fresh=false){
+ const profile=await shopProfile(req);
+ const state=await billing.status(profile.id,{fresh});
+ return {...state,pricingUrl:pricingUrl(req.shop)};
+}
+async function requirePro(req){
+ const state=await currentPlan(req,true);
+ if(!state.available)throw fail(503,"Shopify billing verification is not available. Try again later.");
+ if(!state.pro)throw fail(403,"CreatorVex Pro is required for the Video Showcase.");
+}
+app.get("/api/billing",async(req,res)=>res.json(await currentPlan(req,true)));
 app.get("/api/account",async(req,res)=>{
  const profile=await shopProfile(req);
  const credits=await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
@@ -190,11 +212,12 @@ async function showcaseJob(req){
 app.get("/api/jobs/:id/showcase",async(req,res)=>{
   const job=await showcaseJob(req);
   const {config}=await getShowcase((q,v)=>admin(req,q,v),job.product_id);
-  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length});
+  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length,billing:await currentPlan(req,true)});
 });
 app.post("/api/jobs/:id/showcase",async(req,res)=>{
   const job=await showcaseJob(req),action=req.body?.action;
   if(!["remove","layout"].includes(action))throw fail(400,"Invalid action.");
+  if(action==="layout")await requirePro(req);
   const config=await updateShowcase((q,v)=>admin(req,q,v),job.product_id,{action,layout:req.body?.layout,fileId:job.shopify_file_id});
   res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length});
 });
@@ -203,6 +226,7 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
   const id=req.params.id,shop=req.shop;
   const destination=req.body?.destination??"gallery",layout=req.body?.layout??"carousel";
   if(!["gallery","showcase"].includes(destination)||!layouts.includes(layout))throw fail(400,"Invalid publishing option.");
+  if(destination==="showcase")await requirePro(req);
   const {rows:[job]}=await db.query("select j.*,c.product->>'id' as product_id,c.product->>'title' as product_title from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.id=$1 and j.shop=$2",[id,shop]);
   if(!job||job.status!=="completed"||!job.video_url)throw fail(404,"Completed video not found.");
   if(destination==="gallery"&&job.publish_status==="published")return res.json({status:"published"});

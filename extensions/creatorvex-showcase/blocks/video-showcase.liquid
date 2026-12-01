@@ -1,6 +1,6 @@
 {% assign showcase = product.metafields["$app:showcase"].video_showcase.value %}
 {% if product and showcase.videos.size > 0 %}
-  <section class="cvx-showcase" data-cvx-showcase data-layout="{{ showcase.layout | escape }}" aria-label="{{ block.settings.heading | escape }}" {{ block.shopify_attributes }}>
+  <section class="cvx-showcase" hidden data-cvx-showcase data-cvx-design="{{ request.design_mode }}" data-layout="{{ showcase.layout | escape }}" aria-label="{{ block.settings.heading | escape }}" {{ block.shopify_attributes }}>
     {% if block.settings.heading != blank %}<h2 class="cvx-heading">{{ block.settings.heading | escape }}</h2>{% endif %}
     {% if block.settings.disclose_ai %}<p class="cvx-disclosure">AI-generated product visuals</p>{% endif %}
     <div class="cvx-track" role="list">
@@ -8,7 +8,7 @@
         {% if clip.url != blank %}
           <div class="cvx-item" role="listitem">
             <button type="button" class="cvx-preview" data-cvx-open data-video="{{ clip.url | escape }}" data-title="{{ clip.title | escape }}" aria-label="Play video {{ forloop.index }}: {{ clip.title | escape }}">
-              {% if clip.poster != blank %}<img src="{{ clip.poster | escape }}" loading="lazy" width="240" height="426" alt="">{% endif %}
+              {% if clip.poster != blank %}<img data-cvx-src="{{ clip.poster | escape }}" loading="lazy" width="240" height="426" alt="">{% endif %}
               <span class="cvx-play" aria-hidden="true">▶</span>
             </button>
           </div>
@@ -23,6 +23,7 @@
       {% if block.settings.show_product_link %}<button type="button" data-cvx-shop>Back to product options</button>{% endif %}
     </dialog>
   </section>
+{% if request.design_mode %}<p data-cvx-plan-note hidden {{ block.shopify_attributes }}>CreatorVex Pro is required to show this block. Check your plan in CreatorVex.</p>{% endif %}
 {% elsif request.design_mode %}
   <p {{ block.shopify_attributes }}>CreatorVex Video Showcase — publish a video from CreatorVex to this product to see it here.</p>
 {% endif %}
