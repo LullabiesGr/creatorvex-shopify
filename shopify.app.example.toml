@@ -19,3 +19,8 @@ uri = "/webhooks"
 [[webhooks.subscriptions]]
 compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
 uri = "/webhooks"
+
+[product.metafields.showcase.video_showcase]
+name = "CreatorVex video showcase"
+description = "Approved product video display configuration"
+type = "json"

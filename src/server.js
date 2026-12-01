@@ -1,5 +1,6 @@
 import {MODELS,PURPOSES,settings} from "./models.js";
 import {stageVideo} from "./publish.js";
+import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
 import express from "express";
 import {validateShopifyToken} from "./auth.js";
 import pg from "pg";
@@ -156,12 +157,31 @@ app.get("/api/jobs/:id",async(req,res)=>{
   delete job.provider_id;res.json(job)
 });
 // Merchant-triggered only. Source and product are read from the authenticated shop's job.
+async function showcaseJob(req){
+  if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
+  const {rows:[job]}=await db.query("select j.shopify_file_id,c.product->>'id' as product_id from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.id=$1 and j.shop=$2 and j.status='completed'",[req.params.id,req.shop]);
+  if(!job)throw fail(404,"Completed video not found.");
+  return job;
+}
+app.get("/api/jobs/:id/showcase",async(req,res)=>{
+  const job=await showcaseJob(req);
+  const {config}=await getShowcase((q,v)=>admin(req,q,v),job.product_id);
+  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length});
+});
+app.post("/api/jobs/:id/showcase",async(req,res)=>{
+  const job=await showcaseJob(req),action=req.body?.action;
+  if(!["remove","layout"].includes(action))throw fail(400,"Invalid action.");
+  const config=await updateShowcase((q,v)=>admin(req,q,v),job.product_id,{action,layout:req.body?.layout,fileId:job.shopify_file_id});
+  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length});
+});
 app.post("/api/jobs/:id/publish",async(req,res)=>{
   if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
   const id=req.params.id,shop=req.shop;
+  const destination=req.body?.destination??"gallery",layout=req.body?.layout??"carousel";
+  if(!["gallery","showcase"].includes(destination)||!layouts.includes(layout))throw fail(400,"Invalid publishing option.");
   const {rows:[job]}=await db.query("select j.*,c.product->>'id' as product_id,c.product->>'title' as product_title from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.id=$1 and j.shop=$2",[id,shop]);
   if(!job||job.status!=="completed"||!job.video_url)throw fail(404,"Completed video not found.");
-  if(job.publish_status==="published")return res.json({status:"published"});
+  if(destination==="gallery"&&job.publish_status==="published")return res.json({status:"published"});
   if(["uploading","linking","unknown"].includes(job.publish_status))return res.json({status:job.publish_status,error:"An upload or association may already be in progress. Do not retry blindly; check Shopify Files or contact support."});
   const scopes=await admin(req,"query { currentAppInstallation { accessScopes { handle } } }",{});
   const granted=new Set(scopes.currentAppInstallation?.accessScopes?.map(x=>x.handle));
@@ -186,11 +206,17 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
       return res.json({status:"processing"});
     }catch(e){if(e.statusCode===422)throw e;await update("unknown","File creation could not be confirmed.");throw fail(502,"Shopify file creation could not be confirmed. Check Shopify Files before retrying.")}
   }
-  const check=await admin(req,"query($id:ID!){node(id:$id){... on Video{id fileStatus}}}",{id:fileId});
+  const check=await admin(req,"query($id:ID!){node(id:$id){... on Video{id fileStatus sources{url mimeType height} preview{image{url}}}}}",{id:fileId});
   const status=check.node?.fileStatus;
   if(status==="FAILED"){await update("failed","Shopify video processing failed.");return res.json({status:"failed",error:"Shopify video processing failed."})}
   if(status!=="READY")return res.json({status:"processing"});
-  const claim=await db.query("update creatorvex.jobs set publish_status='linking' where id=$1 and shop=$2 and publish_status in ('processing','failed') returning id",[id,shop]);
+  if(destination==="showcase"){
+    const video=videoEntry(check.node,job.product_title);
+    const config=await updateShowcase((q,v)=>admin(req,q,v),job.product_id,{action:"add",layout,fileId,video});
+    await db.query("update creatorvex.jobs set publish_status='ready',publish_error=null where id=$1 and shop=$2 and publish_status='processing'",[id,shop]);
+    return res.json({status:"showcase_published",layout:config.layout,count:config.videos.length});
+  }
+  const claim=await db.query("update creatorvex.jobs set publish_status='linking' where id=$1 and shop=$2 and publish_status in ('processing','failed','ready') returning id",[id,shop]);
   if(!claim.rowCount)return res.json({status:"linking"});
   try{
     const result=(await admin(req,"mutation($files:[FileUpdateInput!]!){fileUpdate(files:$files){files{id} userErrors{message}}}",{files:[{id:fileId,referencesToAdd:[job.product_id]}]})).fileUpdate;

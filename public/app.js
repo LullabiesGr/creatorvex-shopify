@@ -82,8 +82,42 @@ function videoCard(job){
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
- if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,b,info));b.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b)}
+ if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,b,info));b.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b);card.append(button("Manage video showcase",()=>openShowcase(job,card),"secondary"))}
  return card
+}
+async function openShowcase(job,card){
+ const existing=card.querySelector(".cvx-showcase-settings");if(existing){existing.remove();return}
+ const panel=node("section",null,"cvx-showcase-settings");panel.append(loading("Loading product showcase…"));card.append(panel);
+ try{
+  const state=await api("jobs/"+job.id+"/showcase");
+  const labels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
+  const select=node("select");for(const [value,label] of Object.entries(labels)){const o=node("option",label);o.value=value;select.append(o)}select.value=state.layout;
+  const field=node("label","Product showcase layout");field.append(select);
+  const info=node("p",state.count+" video(s) in this product's showcase.");
+  const help=node("p","Optional: add the CreatorVex Video Showcase app block in your Shopify theme editor once. This layout applies to all showcase videos on this product. Review AI product accuracy before publishing.");
+  const add=button(state.added?"Save layout":"Add video to showcase",async()=>{
+   if(!confirm(state.added?"Change the layout for this product?":"Publish this AI video to this product's showcase? This will not add it to the original gallery."))return;
+   add.disabled=true;remove.disabled=true;select.disabled=true;
+   try{
+    if(state.added){await api("jobs/"+job.id+"/showcase",{action:"layout",layout:select.value});info.textContent="Layout saved.";return}
+    for(let i=0;i<30&&panel.isConnected;i++){
+     info.textContent="Preparing Shopify-hosted video…";
+     const result=await api("jobs/"+job.id+"/publish",{destination:"showcase",layout:select.value});
+     if(result.status==="showcase_published"){state.added=true;add.textContent="Save layout";info.textContent="Video published to showcase. "+result.count+" video(s).";return}
+     if(result.status!=="processing"){info.textContent=result.error||"Status: "+result.status;return}
+     await new Promise(r=>setTimeout(r,4000));
+    }
+    info.textContent="Still processing. Open this panel again to resume.";
+   }catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
+  });
+  const remove=button("Remove from showcase",async()=>{
+   if(!confirm("Remove this video from the showcase? Its Shopify file and original gallery will not be deleted."))return;
+   add.disabled=true;remove.disabled=true;select.disabled=true;
+   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" video(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
+  },"secondary");remove.disabled=!state.added;
+  const link=node("a","Open Shopify theme editor");link.href="shopify://admin/themes/current/editor";link.target="_top";
+  panel.replaceChildren(node("h3","Video Showcase"),field,help,info,add,remove,link);
+ }catch(e){panel.replaceChildren(node("p",e.message))}
 }
 async function publish(job,b,info){
  if(!confirm("Add this AI video to the original Shopify product gallery? Existing media will remain unchanged."))return;

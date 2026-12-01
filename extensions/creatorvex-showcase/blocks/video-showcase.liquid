@@ -1,0 +1,42 @@
+{% assign showcase = product.metafields["$app:showcase"].video_showcase.value %}
+{% if product and showcase.videos.size > 0 %}
+  <section class="cvx-showcase" data-cvx-showcase data-layout="{{ showcase.layout | escape }}" aria-label="{{ block.settings.heading | escape }}" {{ block.shopify_attributes }}>
+    {% if block.settings.heading != blank %}<h2 class="cvx-heading">{{ block.settings.heading | escape }}</h2>{% endif %}
+    {% if block.settings.disclose_ai %}<p class="cvx-disclosure">AI-generated product visuals</p>{% endif %}
+    <div class="cvx-track" role="list">
+      {% for clip in showcase.videos limit: 12 %}
+        {% if clip.url != blank %}
+          <div class="cvx-item" role="listitem">
+            <button type="button" class="cvx-preview" data-cvx-open data-video="{{ clip.url | escape }}" data-title="{{ clip.title | escape }}" aria-label="Play video {{ forloop.index }}: {{ clip.title | escape }}">
+              {% if clip.poster != blank %}<img src="{{ clip.poster | escape }}" loading="lazy" width="240" height="426" alt="">{% endif %}
+              <span class="cvx-play" aria-hidden="true">▶</span>
+            </button>
+          </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+    <div class="cvx-nav" hidden><button type="button" data-cvx-prev aria-label="Previous videos">‹</button><button type="button" data-cvx-next aria-label="Next videos">›</button></div>
+    <dialog class="cvx-dialog" aria-label="Product video player">
+      <button type="button" class="cvx-close" data-cvx-close aria-label="Close video">×</button>
+      <video controls playsinline preload="none"></video>
+      <div class="cvx-dialog-nav"><button type="button" data-cvx-dialog-prev>Previous</button><button type="button" data-cvx-dialog-next>Next</button></div>
+      {% if block.settings.show_product_link %}<button type="button" data-cvx-shop>Back to product options</button>{% endif %}
+    </dialog>
+  </section>
+{% elsif request.design_mode %}
+  <p {{ block.shopify_attributes }}>CreatorVex Video Showcase — publish a video from CreatorVex to this product to see it here.</p>
+{% endif %}
+{% schema %}
+{
+  "name": "CreatorVex Video Showcase",
+  "target": "section",
+  "enabled_on": {"templates":["product"]},
+  "stylesheet": "showcase.css",
+  "javascript": "showcase.js",
+  "settings": [
+    {"type":"text","id":"heading","label":"Heading","default":"See it in action"},
+    {"type":"checkbox","id":"disclose_ai","label":"Show AI-generated label","default":true},
+    {"type":"checkbox","id":"show_product_link","label":"Show return to product options button","default":true}
+  ]
+}
+{% endschema %}
