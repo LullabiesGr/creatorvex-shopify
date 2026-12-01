@@ -1,5 +1,5 @@
 import express from "express";
-import jwt from "jsonwebtoken";
+import {validateShopifyToken} from "./auth.js";
 import pg from "pg";
 import {createHmac,timingSafeEqual} from "node:crypto";
 import {readFile} from "node:fs/promises";
@@ -17,7 +17,7 @@ app.use((req,res,next)=>{res.set({"X-Content-Type-Options":"nosniff","Referrer-P
 app.get("/health",async(req,res)=>{try{await db.query("select 1 from creatorvex.jobs limit 1");res.json({ok:true})}catch{res.status(503).json({ok:false})}});
 app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(req,res)=>{
   if(!Buffer.isBuffer(req.body))return res.sendStatus(400);
-  const mac=createHmac("sha256",process.env.SHOPIFY_API_SECRET).update(req.body).digest();
+  const mac=createHmac("sha256",process.env.SHOPIFY_API_SECRET.trim()).update(req.body).digest();
   const supplied=Buffer.from(req.get("X-Shopify-Hmac-Sha256")||"","base64");
   if(mac.length!==supplied.length||!timingSafeEqual(mac,supplied))return res.sendStatus(401);
   const shop=(req.get("X-Shopify-Shop-Domain")||"").toLowerCase(),topic=req.get("X-Shopify-Topic");
@@ -29,7 +29,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
 app.use(express.json({limit:"32kb"}));
 app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
 app.get("/",async(req,res)=>{
-  const key=process.env.SHOPIFY_API_KEY;
+  const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
   res.set("Content-Security-Policy","frame-ancestors https://admin.shopify.com "+(shop?"https://"+shop:"https://*.myshopify.com")+";");
@@ -38,17 +38,19 @@ app.get("/",async(req,res)=>{
 app.use("/api",(req,res,next)=>{
   try{
     const token=(req.get("Authorization")||"").match(/^Bearer (\S+)$/i)?.[1];
-    if(!token)throw Error();
-    const p=jwt.verify(token,process.env.SHOPIFY_API_SECRET,{algorithms:["HS256"],audience:process.env.SHOPIFY_API_KEY,clockTolerance:5});
-    if(typeof p!=="object"||!Number.isFinite(p.exp)||!Number.isFinite(p.nbf)||!p.sub)throw Error();
-    const dest=new URL(p.dest),iss=new URL(p.iss),shop=dest.hostname;
-    if(dest.protocol!=="https:"||iss.protocol!=="https:"||dest.origin!==iss.origin||!shopPattern.test(shop)||dest.pathname!=="/"||iss.pathname!=="/admin")throw Error();
-    req.shop=shop;req.token=token;next();
-  }catch{res.set("X-Shopify-Retry-Invalid-Session-Request","1").status(401).json({error:"Open CreatorVex inside Shopify Admin."})}
+    req.shop=validateShopifyToken(token,process.env.SHOPIFY_API_KEY,process.env.SHOPIFY_API_SECRET);
+    req.token=token;next();
+  }catch(e){
+    // Diagnostic codes only: never emit tokens, claims, or secrets.
+    const reason=["missing_bearer","expired_token","token_not_active","client_id_mismatch","client_secret_mismatch","invalid_token","missing_time_claims","invalid_shop_claims"].includes(e.message)?e.message:"invalid_token";
+    console.warn("Shopify authentication rejected:",reason);
+    const message=reason==="client_secret_mismatch"||reason==="client_id_mismatch"?"Shopify app credentials do not match this installation. Contact support.":"Shopify session could not be verified. Reload the app from Shopify Admin.";
+    res.set("X-Shopify-Retry-Invalid-Session-Request","1").status(401).json({error:message});
+  }
 });
 async function exchange(req){
   const base="https://"+req.shop;
-  const {access_token}=await jsonRequest(base+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY,client_secret:process.env.SHOPIFY_API_SECRET,grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:online-access-token"})});
+  const {access_token}=await jsonRequest(base+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY.trim(),client_secret:process.env.SHOPIFY_API_SECRET.trim(),grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:online-access-token"})});
   if(!access_token)throw fail(401,"Shopify installation or session is not authorized.");
   return access_token;
 }

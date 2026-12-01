@@ -4,8 +4,9 @@ const active=new Set(["submitting","queued","in_progress"]);
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
 function notice(text="",error=false){$("notice").textContent=text;$("notice").className=error?"error":""}
 async function api(path,body){
-  if(!window.shopify?.idToken)throw Error("Open this app from Shopify Admin.");
-  const token=await shopify.idToken();
+  for(let i=0;i<30&&!window.shopify?.idToken;i++)await new Promise(r=>setTimeout(r,200));
+  if(!window.shopify?.idToken)throw Error("Shopify App Bridge could not initialize. Open the app from Shopify Admin.");
+  const token=await window.shopify.idToken();
   const r=await fetch("/api/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const data=await r.json();if(!r.ok)throw Error(data.error||"Request failed");return data
 }

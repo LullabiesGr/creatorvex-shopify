@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import jwt from "jsonwebtoken";
+import {validateShopifyToken} from "../src/auth.js";
+const secret="test-secret",client="test-client";
+const now=Math.floor(Date.now()/1000);
+const payload={iss:"https://test.myshopify.com/admin/",dest:"https://test.myshopify.com",aud:client,sub:"42",nbf:now-1,exp:now+60};
+const sign=(patch={},key=secret)=>jwt.sign({...payload,...patch},key,{algorithm:"HS256"});
+test("valid Shopify ID token, including issuer trailing slash",()=>assert.equal(validateShopifyToken(sign(),client,secret),"test.myshopify.com"));
+test("rejects forged or wrong audience tokens",()=>{assert.throws(()=>validateShopifyToken(sign({}, "wrong"),client,secret),/client_secret_mismatch/);assert.throws(()=>validateShopifyToken(sign({aud:"other"}),client,secret),/client_id_mismatch/)});
+test("rejects expired or wrong destination tokens",()=>{assert.throws(()=>validateShopifyToken(sign({exp:now-60}),client,secret),/expired_token/);assert.throws(()=>validateShopifyToken(sign({dest:"https://other.myshopify.com"}),client,secret),/invalid_shop_claims/);assert.throws(()=>validateShopifyToken(sign({iss:"https://evil.example/admin",dest:"https://evil.example"}),client,secret),/invalid_shop_claims/)});
