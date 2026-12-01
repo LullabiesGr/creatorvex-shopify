@@ -1,7 +1,9 @@
+{% assign display_settings = app.metafields.creatorvex.display_settings.value %}
+{% assign showcase_heading = display_settings.heading | default: block.settings.heading %}
 {% assign showcase = product.metafields["$app:showcase"].video_showcase.value %}
 {% if product and showcase.videos.size > 0 %}
-  <section class="cvx-showcase" hidden data-cvx-showcase data-cvx-design="{{ request.design_mode }}" data-layout="{{ showcase.layout | escape }}" aria-label="{{ block.settings.heading | escape }}" {{ block.shopify_attributes }}>
-    {% if block.settings.heading != blank %}<h2 class="cvx-heading">{{ block.settings.heading | escape }}</h2>{% endif %}
+  <section class="cvx-showcase" hidden data-cvx-showcase data-autoplay="{{ display_settings.autoplay }}" data-loop="{{ display_settings.loop }}" data-size="{{ display_settings.size | default: 'compact' }}" data-cvx-design="{{ request.design_mode }}" data-layout="{{ showcase.layout | escape }}" aria-label="{{ showcase_heading | escape }}" {{ block.shopify_attributes }}>
+    {% if showcase_heading != blank %}<h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>{% endif %}
     {% if block.settings.disclose_ai %}<p class="cvx-disclosure">AI-generated product visuals</p>{% endif %}
     <div class="cvx-track" role="list">
       {% for clip in showcase.videos limit: 12 %}
@@ -26,7 +28,7 @@
 {% if request.design_mode %}<p data-cvx-plan-note hidden {{ block.shopify_attributes }}>CreatorVex Pro is required to show this block. Check your plan in CreatorVex.</p>{% endif %}
 {% elsif request.design_mode %}
   <section class="cvx-showcase" data-layout="{{ block.settings.preview_layout }}" {{ block.shopify_attributes }}>
-    <h2 class="cvx-heading">{{ block.settings.heading | escape }}</h2>
+    <h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>
     <p class="cvx-disclosure">Demo preview · publish videos to replace these samples</p>
     <div class="cvx-track">
       {% for i in (1..3) %}
