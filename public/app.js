@@ -56,7 +56,7 @@ async function chooseSettings(i){
  let model=models[0],duration=5,ratio=model.ratios[0];
  const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
  const durationSelect=node("select"),ratioSelect=node("select"),summary=node("p",null,"estimate");
- const generateButton=generateButton;
+ const generateButton=button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio}));
  function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("option",label(v));o.value=String(v);return o}));select.value=String(value)}
  function refresh(){
   for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
@@ -71,7 +71,7 @@ async function chooseSettings(i){
  durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
  const config=node("div",null,"settings-row");config.append(dl,rl);
- panel.append(node("h3",selection.concepts[i].title),node("p","Choose your generation model"),list,config,summary,button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio})),button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
+ panel.append(node("h3",selection.concepts[i].title),node("p","Choose your generation model"),list,config,summary,generateButton,button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
 }
 async function generate(i,config){
