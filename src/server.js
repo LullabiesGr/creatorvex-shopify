@@ -5,10 +5,9 @@ import {createHmac,timingSafeEqual} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {makeConcepts,makePrompt,submitVideo,getVideo,normalizeStatus,jsonRequest} from "./providers.js";
 const app=express(), {Pool}=pg;
-const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL","ALLOWED_SHOPS"];
+const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL"];
 for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
 const db=new Pool({connectionString:process.env.DATABASE_URL,max:8});
-const shops=new Set(process.env.ALLOWED_SHOPS.split(",").map(s=>s.trim().toLowerCase()).filter(Boolean));
 const shopPattern=/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const limit=(name,fallback)=>{const n=Number(process.env[name]||fallback);return Number.isSafeInteger(n)&&n>0?n:fallback};
@@ -44,14 +43,18 @@ app.use("/api",(req,res,next)=>{
     if(typeof p!=="object"||!Number.isFinite(p.exp)||!Number.isFinite(p.nbf)||!p.sub)throw Error();
     const dest=new URL(p.dest),iss=new URL(p.iss),shop=dest.hostname;
     if(dest.protocol!=="https:"||iss.protocol!=="https:"||dest.origin!==iss.origin||!shopPattern.test(shop)||dest.pathname!=="/"||iss.pathname!=="/admin")throw Error();
-    if(!shops.has(shop))return res.status(403).json({error:"This store is not enabled for the private pilot."});
     req.shop=shop;req.token=token;next();
   }catch{res.set("X-Shopify-Retry-Invalid-Session-Request","1").status(401).json({error:"Open CreatorVex inside Shopify Admin."})}
 });
-async function admin(req,query,variables){
+async function exchange(req){
   const base="https://"+req.shop;
   const {access_token}=await jsonRequest(base+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY,client_secret:process.env.SHOPIFY_API_SECRET,grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:online-access-token"})});
-  if(!access_token)throw new Error("Shopify token exchange failed");
+  if(!access_token)throw fail(401,"Shopify installation or session is not authorized.");
+  return access_token;
+}
+async function admin(req,query,variables){
+  const base="https://"+req.shop;
+  const access_token=await exchange(req);
   const r=await jsonRequest(base+"/admin/api/"+(process.env.SHOPIFY_API_VERSION||"2026-10")+"/graphql.json",{method:"POST",headers:{"Content-Type":"application/json","X-Shopify-Access-Token":access_token},body:JSON.stringify({query,variables})});
   if(r.errors?.length||!r.data)throw new Error("Shopify product query failed");
   return r.data;
@@ -69,7 +72,7 @@ app.get("/api/products",async(req,res)=>{
 });
 async function reserve(shop,fn){
   const client=await db.connect();
-  try{await client.query("begin");await client.query("select pg_advisory_xact_lock(hashtext($1))",[shop]);const result=await fn(client);await client.query("commit");return result}
+  try{await client.query("begin");await client.query("select pg_advisory_xact_lock(726613, 1)");await client.query("select pg_advisory_xact_lock(hashtext($1))",[shop]);const result=await fn(client);await client.query("commit");return result}
   catch(e){await client.query("rollback");throw e}finally{client.release()}
 }
 app.post("/api/concepts",async(req,res)=>{
@@ -81,6 +84,8 @@ app.post("/api/concepts",async(req,res)=>{
   const setId=await reserve(req.shop,async c=>{
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.concept_sets where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_CONCEPT_LIMIT",20))throw fail(429,"Daily concept limit reached.");
+    const {rows:[total]}=await c.query("select count(*)::int as n from creatorvex.concept_sets where created_at > now()-interval '24 hours'");
+    if(total.n>=limit("GLOBAL_DAILY_CONCEPT_LIMIT",200))throw fail(429,"Studio daily capacity reached. Try again later.");
     const {rows:[row]}=await c.query("insert into creatorvex.concept_sets(shop,product) values($1,$2) returning id",[req.shop,JSON.stringify(product)]);return row.id
   });
   const concepts=await makeConcepts(product);
@@ -94,6 +99,8 @@ app.get("/api/jobs",async(req,res)=>{
 app.post("/api/jobs",async(req,res)=>{
   const {conceptSetId,conceptIndex,idempotencyKey}=req.body||{};
   if(!uuid.test(conceptSetId||"")||!uuid.test(idempotencyKey||"")||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3)throw fail(400,"Invalid selection.");
+  // Recheck the live Shopify grant before reserving any paid video request.
+  await exchange(req);
   const {job,set,existing}=await reserve(req.shop,async c=>{
     const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
     if(previous.rows[0])return {job:previous.rows[0],existing:true};
@@ -101,6 +108,8 @@ app.post("/api/jobs",async(req,res)=>{
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_VIDEO_LIMIT",3))throw fail(429,"Daily video limit reached.");
+    const {rows:[total]}=await c.query("select count(*)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
+    if(total.n>=limit("GLOBAL_DAILY_VIDEO_LIMIT",30))throw fail(429,"Studio daily video capacity reached. Try again later.");
     const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status) values($1,$2,$3,$4,'submitting') returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey]);return {job,set,existing:false}
   });
   if(existing)return res.json(job);

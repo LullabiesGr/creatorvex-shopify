@@ -20,5 +20,7 @@ services:
         sync: false
       - key: HF_KEY
         sync: false
-      - key: ALLOWED_SHOPS
-        sync: false
+      - key: GLOBAL_DAILY_VIDEO_LIMIT
+        value: "30"
+      - key: GLOBAL_DAILY_CONCEPT_LIMIT
+        value: "200"
