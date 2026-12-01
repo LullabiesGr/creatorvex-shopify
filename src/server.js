@@ -1,5 +1,6 @@
 import {MODELS,PURPOSES,settings} from "./models.js";
 import {stageVideo} from "./publish.js";
+import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
 import express from "express";
 import {validateShopifyToken} from "./auth.js";
@@ -17,7 +18,7 @@ const limit=(name,fallback)=>{const n=Number(process.env[name]||fallback);return
 const fail=(code,message)=>Object.assign(new Error(message),{code,statusCode:code});
 app.disable("x-powered-by");
 app.use((req,res,next)=>{res.set({"X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Cache-Control":"no-store"});next()});
-app.get("/health",async(req,res)=>{try{await db.query("select 1 from creatorvex.jobs limit 1");res.json({ok:true})}catch{res.status(503).json({ok:false})}});
+app.get("/health",async(req,res)=>{try{await db.query("select 1 from creatorvex.jobs limit 1");await db.query("select 1 from creatorvex.shop_accounts limit 1");res.json({ok:true})}catch{res.status(503).json({ok:false})}});
 app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(req,res)=>{
   if(!Buffer.isBuffer(req.body))return res.sendStatus(400);
   const mac=createHmac("sha256",process.env.SHOPIFY_API_SECRET.trim()).update(req.body).digest();
@@ -26,7 +27,11 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
   const shop=(req.get("X-Shopify-Shop-Domain")||"").toLowerCase(),topic=req.get("X-Shopify-Topic");
   if(!shopPattern.test(shop))return res.sendStatus(400);
   // No customer or order data is collected. Delete stored product history at shop redact.
-  if(topic==="shop/redact")await db.query("delete from creatorvex.concept_sets where shop=$1",[shop]);
+  if(topic==="app/uninstalled")await reserve(shop,async c=>{await c.query("update creatorvex.shop_accounts set uninstalled_at=now(),email=null,store_name=null where shop=$1",[shop])});
+  if(topic==="shop/redact")await reserve(shop,async c=>{
+    await c.query("delete from creatorvex.concept_sets where shop=$1",[shop]);
+    await c.query("delete from creatorvex.shop_accounts where shop=$1",[shop]);
+  });
   return res.sendStatus(200);
 });
 app.use(express.json({limit:"32kb"}));
@@ -80,6 +85,15 @@ async function reserve(shop,fn){
   try{await client.query("begin");await client.query("select pg_advisory_xact_lock(726613, 1)");await client.query("select pg_advisory_xact_lock(hashtext($1))",[shop]);const result=await fn(client);await client.query("commit");return result}
   catch(e){await client.query("rollback");throw e}finally{client.release()}
 }
+async function shopProfile(req){
+ const {shop}=await admin(req,"query { shop { id name email myshopifyDomain } }",{});
+ return shop;
+}
+app.get("/api/account",async(req,res)=>{
+ const profile=await shopProfile(req);
+ const credits=await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
+ res.json({credits,creditValueCents:CREDIT_VALUE_CENTS,creditsPerSecond:1});
+});
 app.get("/api/models",(req,res)=>res.json({models:MODELS.map(({path,...m})=>m)}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
@@ -108,10 +122,12 @@ app.post("/api/jobs",async(req,res)=>{
   let s;try{s=settings(req.body||{})}catch(e){throw fail(400,e.message)}
   if(!uuid.test(conceptSetId||"")||!uuid.test(idempotencyKey||"")||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3)throw fail(400,"Invalid selection.");
   // Recheck the live Shopify grant before reserving any paid video request.
-  await exchange(req);
+  const profile=await shopProfile(req);
   const {job,set,existing}=await reserve(req.shop,async c=>{
+    const balance=await ensureAccount(c,req.shop,profile);
     const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
     if(previous.rows[0])return {job:previous.rows[0],existing:true};
+    if(balance<generationCredits(s.duration))throw fail(402,"Not enough credits. This video needs "+s.duration+" credits.");
     const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
@@ -120,13 +136,20 @@ app.post("/api/jobs",async(req,res)=>{
     if(total.n>=limit("GLOBAL_DAILY_VIDEO_LIMIT",30))throw fail(429,"Studio daily video capacity reached. Try again later.");
     const {rows:[usage]}=await c.query("select coalesce(sum(duration*(case model_id when 'wan-prime' then 1 when 'kling-turbo' then 2 when 'kling4' then 3 else 4 end)),0)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
     if(usage.n+s.units*5>limit("GLOBAL_DAILY_VIDEO_UNITS",120)*5)throw fail(429,"Studio daily generation capacity reached.");
-    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);return {job,set,existing:false}
+    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.duration);return {job,set,existing:false}
   });
   if(existing)return res.json(job);
   let prompt;
   try{prompt=await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose)}
-  catch{await db.query("update creatorvex.jobs set status='failed',error='Prompt generation failed',updated_at=now() where id=$1 and shop=$2",[job.id,req.shop]);throw fail(502,"Prompt generation failed. No video was submitted.")}
-  await db.query("update creatorvex.jobs set prompt=$1,updated_at=now() where id=$2 and shop=$3",[prompt,job.id,req.shop]);
+  catch{
+    await reserve(req.shop,async c=>{
+      const updated=await c.query("update creatorvex.jobs set status='failed',error='Prompt generation failed; credits returned',updated_at=now() where id=$1 and shop=$2 and status='submitting'",[job.id,req.shop]);
+      if(updated.rowCount)await refundBeforeSubmission(c,req.shop,job.id);
+    });
+    throw fail(502,"Prompt generation failed. No video was submitted.")
+  }
+  const prepared=await db.query("update creatorvex.jobs set prompt=$1,updated_at=now() where id=$2 and shop=$3 and status='submitting'",[prompt,job.id,req.shop]);
+  if(!prepared.rowCount)throw fail(409,"Generation state changed. Contact support before retrying.");
   try{
     const r=await submitVideo(set.product,prompt,s,set.purpose);
     if(typeof r.request_id!=="string"||!r.request_id)throw Error("Missing request ID");

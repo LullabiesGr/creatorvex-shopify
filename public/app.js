@@ -1,4 +1,6 @@
 const $=id=>document.getElementById(id);
+let creditBalance=null;
+async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
 const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
 const active=new Set(["submitting","queued","in_progress"]);
@@ -50,16 +52,19 @@ async function chooseSettings(i){
  const current=++epoch;
  $("concepts").replaceChildren(loading("Loading video models…"));
  try{models=(await api("models")).models;if(current!==epoch)return;
+ await refreshCredits();if(current!==epoch)return;
  let model=models[0],duration=5,ratio=model.ratios[0];
  const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
  const durationSelect=node("select"),ratioSelect=node("select"),summary=node("p",null,"estimate");
+ const generateButton=generateButton;
  function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("option",label(v));o.value=String(v);return o}));select.value=String(value)}
  function refresh(){
   for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
   if(!model.durations.includes(duration))duration=model.durations[0];
   if(!model.ratios.includes(ratio))ratio=purpose==="showcase"&&model.ratios.includes("1:1")?"1:1":model.ratios[0];
   options(durationSelect,model.durations,duration,v=>v+" seconds");options(ratioSelect,model.ratios,ratio,v=>v==="source"?"Original image framing":v);
-  summary.textContent=model.name+" · "+model.resolution+" · "+duration+"s · "+model.tier+(model.startRate?" · API list price starts at $"+(model.startRate*duration).toFixed(2)+" (actual cost varies)":" · Actual API cost depends on settings");
+  summary.textContent=model.name+" · "+model.resolution+" · "+duration+"s · "+duration+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<duration?" · Not enough credits":" · "+(creditBalance-duration)+" credits left after generation");
+  generateButton.disabled=creditBalance===null||creditBalance<duration;generateButton.textContent="Generate video — "+duration+" credits";
  }
  for(const m of models){const b=button(m.name,()=>{model=m;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
  const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);
@@ -71,11 +76,12 @@ async function chooseSettings(i){
 }
 async function generate(i,config){
  if(!selection)return;
- if(!confirm("Generate this "+config.duration+"-second AI video? This uses your generation allowance."))return;
+ if(creditBalance===null||creditBalance<config.duration){notice("Not enough credits or balance unavailable.",true);return}
+ if(!confirm("Generate this "+config.duration+"-second AI video for "+config.duration+" credits?"))return;
  const current=++epoch;const id=selection.id;jobKey=crypto.randomUUID();show("videoSection");notice();
  $("videoResult").replaceChildren(loading("Preparing the production prompt and submitting your video…"));
- try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey,...config});if(current===epoch)await poll(job.id,current)}
- catch(e){if(current===epoch){notice(e.message,true);$("videoResult").replaceChildren(node("p","Check My creations for the request before creating another video."))}}
+ try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey,...config});await refreshCredits();if(current===epoch)await poll(job.id,current)}
+ catch(e){await refreshCredits();if(current===epoch){notice(e.message,true);$("videoResult").replaceChildren(node("p","Check My creations for the request before creating another video."))}}
 }
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
@@ -138,7 +144,7 @@ async function poll(id,current){
  while(current===epoch){
   try{const job=await api("jobs/"+id);if(current!==epoch)return;
    if(active.has(job.status)){$("videoResult").replaceChildren(loading(job.status==="queued"?"Your video is queued…":"Your video is being generated…"))}
-   else{$("videoResult").replaceChildren(videoCard(job));return}
+   else{$("videoResult").replaceChildren(videoCard(job));await refreshCredits();return}
   }catch(e){if(current!==epoch)return;notice("Connection interrupted. Retrying status…",true)}
   await new Promise(r=>setTimeout(r,5000));
  }
@@ -159,4 +165,4 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});products();
+$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
