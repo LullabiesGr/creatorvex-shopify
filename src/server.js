@@ -1,4 +1,4 @@
-import {MODELS,PURPOSES,settings} from "./models.js";
+import {publicModels,PURPOSES,settings} from "./models.js";
 import {stageVideo} from "./publish.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
@@ -92,9 +92,9 @@ async function shopProfile(req){
 app.get("/api/account",async(req,res)=>{
  const profile=await shopProfile(req);
  const credits=await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
- res.json({credits,creditValueCents:CREDIT_VALUE_CENTS,creditsPerSecond:1});
+ res.json({credits,creditValueCents:CREDIT_VALUE_CENTS});
 });
-app.get("/api/models",(req,res)=>res.json({models:MODELS.map(({path,...m})=>m)}));
+app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
   const id=req.body?.productId;
@@ -127,7 +127,8 @@ app.post("/api/jobs",async(req,res)=>{
     const balance=await ensureAccount(c,req.shop,profile);
     const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
     if(previous.rows[0])return {job:previous.rows[0],existing:true};
-    if(balance<generationCredits(s.duration))throw fail(402,"Not enough credits. This video needs "+s.duration+" credits.");
+    if(req.body.expectedCredits!==s.credits)throw fail(409,"Credit price changed. Reload the app and confirm the new price.");
+    if(balance<generationCredits(s.credits))throw fail(402,"Not enough credits. This video needs "+s.credits+" credits.");
     const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
@@ -136,7 +137,7 @@ app.post("/api/jobs",async(req,res)=>{
     if(total.n>=limit("GLOBAL_DAILY_VIDEO_LIMIT",30))throw fail(429,"Studio daily video capacity reached. Try again later.");
     const {rows:[usage]}=await c.query("select coalesce(sum(duration*(case model_id when 'wan-prime' then 1 when 'kling-turbo' then 2 when 'kling4' then 3 else 4 end)),0)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
     if(usage.n+s.units*5>limit("GLOBAL_DAILY_VIDEO_UNITS",120)*5)throw fail(429,"Studio daily generation capacity reached.");
-    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.duration);return {job,set,existing:false}
+    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false}
   });
   if(existing)return res.json(job);
   let prompt;

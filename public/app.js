@@ -53,31 +53,34 @@ async function chooseSettings(i){
  $("concepts").replaceChildren(loading("Loading video models…"));
  try{models=(await api("models")).models;if(current!==epoch)return;
  await refreshCredits();if(current!==epoch)return;
- let model=models[0],duration=5,ratio=model.ratios[0];
+ let model=models[0],duration=5,ratio=model.ratios[0],resolution=model.resolution,audio=purpose!=="showcase";
  const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
- const durationSelect=node("select"),ratioSelect=node("select"),summary=node("p",null,"estimate");
- const generateButton=button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio}));
+ const durationSelect=node("select"),ratioSelect=node("select"),resolutionSelect=node("select"),audioSelect=node("select"),summary=node("p",null,"estimate");
+ const generateButton=button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio,resolution,...(model.audio?{generateAudio:audio}:{}),expectedCredits:model.creditRates[resolution]*duration}));
  function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("option",label(v));o.value=String(v);return o}));select.value=String(value)}
  function refresh(){
   for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
   if(!model.durations.includes(duration))duration=model.durations[0];
+  if(!model.resolutions.includes(resolution))resolution=model.resolution;
   if(!model.ratios.includes(ratio))ratio=purpose==="showcase"&&model.ratios.includes("1:1")?"1:1":model.ratios[0];
   options(durationSelect,model.durations,duration,v=>v+" seconds");options(ratioSelect,model.ratios,ratio,v=>v==="source"?"Original image framing":v);
-  summary.textContent=model.name+" · "+model.resolution+" · "+duration+"s · "+duration+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<duration?" · Not enough credits":" · "+(creditBalance-duration)+" credits left after generation");
-  generateButton.disabled=creditBalance===null||creditBalance<duration;generateButton.textContent="Generate video — "+duration+" credits";
+  options(resolutionSelect,model.resolutions,resolution,v=>v);options(audioSelect,["true","false"],String(audio),v=>v==="true"?"On":"Off");al.hidden=!model.audio;rl.hidden=model.ratios.length===1;
+  const rate=model.creditRates[resolution],cost=duration*rate;
+  summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+rate+" credits/s · "+cost+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<cost?" · Not enough credits":" · "+(creditBalance-cost)+" credits left after generation");
+  generateButton.disabled=!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
  }
- for(const m of models){const b=button(m.name,()=>{model=m;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
- const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);
- durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};
+ for(const m of models){const b=button(m.name,()=>{model=m;resolution=m.resolution;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
+ const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);const resl=node("label","Resolution");resl.append(resolutionSelect);const al=node("label","Generate audio");al.append(audioSelect);
+ durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};resolutionSelect.onchange=()=>{resolution=resolutionSelect.value;refresh()};audioSelect.onchange=()=>{audio=audioSelect.value==="true";refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
- const config=node("div",null,"settings-row");config.append(dl,rl);
+ const config=node("div",null,"settings-row");config.append(dl,rl,resl,al);
  panel.append(node("h3",selection.concepts[i].title),node("p","Choose your generation model"),list,config,summary,generateButton,button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
 }
 async function generate(i,config){
  if(!selection)return;
- if(creditBalance===null||creditBalance<config.duration){notice("Not enough credits or balance unavailable.",true);return}
- if(!confirm("Generate this "+config.duration+"-second AI video for "+config.duration+" credits?"))return;
+ if(creditBalance===null||creditBalance<config.expectedCredits){notice("Not enough credits or balance unavailable.",true);return}
+ if(!confirm("Generate this "+config.duration+"-second AI video for "+config.expectedCredits+" credits?"))return;
  const current=++epoch;const id=selection.id;jobKey=crypto.randomUUID();show("videoSection");notice();
  $("videoResult").replaceChildren(loading("Preparing the production prompt and submitting your video…"));
  try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey,...config});await refreshCredits();if(current===epoch)await poll(job.id,current)}
@@ -86,7 +89,7 @@ async function generate(i,config){
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
- if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.aspect_ratio));
+ if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
  if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,b,info));b.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b);card.append(button("Manage video showcase",()=>openShowcase(job,card),"secondary"))}
  return card

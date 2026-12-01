@@ -2,9 +2,9 @@
 export const WELCOME_CREDITS=10;
 export const CREDIT_VALUE_CENTS=20;
 const fail=(statusCode,message)=>Object.assign(new Error(message),{statusCode});
-export function generationCredits(duration){
- if(![5,10,15].includes(duration))throw fail(400,"Unsupported duration.");
- return duration;
+export function generationCredits(amount){
+ if(!Number.isSafeInteger(amount)||amount<1||amount>10000)throw fail(400,"Invalid credit charge.");
+ return amount;
 }
 export async function ensureAccount(c,shop,profile){
  if(!/^gid:\/\/shopify\/Shop\/\d+$/.test(profile?.id||"")||profile.myshopifyDomain!==shop)throw fail(403,"Shop identity could not be confirmed.");
@@ -17,8 +17,8 @@ export async function ensureAccount(c,shop,profile){
  if(!account)throw fail(409,"Shop identity changed. Contact support.");
  return account.credits;
 }
-export async function debitCredits(c,shop,jobId,duration){
- const amount=generationCredits(duration);
+export async function debitCredits(c,shop,jobId,credits){
+ const amount=generationCredits(credits);
  const {rows:[account]}=await c.query("update creatorvex.shop_accounts set credits=credits-$2 where shop=$1 and credits >= $2 and uninstalled_at is null returning credits",[shop,amount]);
  if(!account)throw fail(402,"Not enough credits. This video needs "+amount+" credits.");
  await c.query("insert into creatorvex.credit_ledger(shop,job_id,kind,delta) values($1,$2,'generation',$3)",[shop,jobId,-amount]);
