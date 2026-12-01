@@ -1,6 +1,17 @@
 const $=id=>document.getElementById(id);
 let creditBalance=null;
-async function openPlans(){const panel=$("plans");panel.hidden=false;$("planStatus").textContent="Checking your Shopify plan…";$("planLink").hidden=true;$("planUnavailable").hidden=true;panel.scrollIntoView({block:"start"});try{const b=await api("billing");$("planStatus").textContent=!b.available?"Shopify billing verification unavailable":b.pro?(b.trialEndsAt?"CreatorVex Pro trial until "+new Date(b.trialEndsAt).toLocaleDateString():"CreatorVex Pro active"):"Current plan: Free";if(b.pricingUrl){$("planLink").href=b.pricingUrl;$("planLink").hidden=false}else $("planUnavailable").hidden=false}catch{$("planStatus").textContent="Unable to verify Shopify billing";$("planUnavailable").hidden=false}}
+let billingBusy=false;
+async function openPlans(){
+ $("plans").hidden=false;$("plans").scrollIntoView({block:"start"});$("planStatus").textContent="Checking your Shopify plan…";$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("cancelPlan").hidden=true;$("planUnavailable").hidden=true;
+ try{const b=await api("billing");$("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro":"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
+}
+async function startCheckout(kind){
+ if(billingBusy)return;const quantity=Number($("buyQuantity").value);
+ if(kind==="credits"&&(!Number.isSafeInteger(quantity)||quantity<10||quantity>1000)){notice("Choose 10 to 1,000 credits.",true);return}
+ if(!confirm(kind==="pro"?"Continue to Shopify to approve CreatorVex Pro ($6.99/month after eligible 7-day trial)?":"Continue to Shopify to purchase "+quantity+" credits for $"+(quantity*.2).toFixed(2)+"?"))return;
+ billingBusy=true;$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("billingNotice").textContent="Opening Shopify checkout…";
+ try{const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{})});if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
+}
 async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
 const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
@@ -170,4 +181,4 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("plansBtn").onclick=openPlans;$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
+$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>{const q=Number($("buyQuantity").value);$("buyCredits").textContent="Buy "+q+" credits — $"+(q*.2).toFixed(2)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();

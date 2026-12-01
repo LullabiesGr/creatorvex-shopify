@@ -1,6 +1,6 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
 import {stageVideo} from "./publish.js";
-import {createBilling,pricingUrl,proxyShop} from "./billing.js";
+import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
 import express from "express";
@@ -13,7 +13,7 @@ const app=express(), {Pool}=pg;
 const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL"];
 for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
 const db=new Pool({connectionString:process.env.DATABASE_URL,max:8});
-const billing=createBilling();
+const entitlementCache=new Map();
 const shopPattern=/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const limit=(name,fallback)=>{const n=Number(process.env[name]||fallback);return Number.isSafeInteger(n)&&n>0?n:fallback};
@@ -29,11 +29,12 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
   const shop=(req.get("X-Shopify-Shop-Domain")||"").toLowerCase(),topic=req.get("X-Shopify-Topic");
   if(!shopPattern.test(shop))return res.sendStatus(400);
   // No customer or order data is collected. Delete stored product history at shop redact.
-  if(topic==="app/uninstalled")await reserve(shop,async c=>{await c.query("update creatorvex.shop_accounts set uninstalled_at=now(),email=null,store_name=null where shop=$1",[shop])});
+  if(topic==="app/uninstalled")await reserve(shop,async c=>{await c.query("delete from creatorvex.billing_sessions where shop=$1",[shop]);await c.query("update creatorvex.shop_accounts set uninstalled_at=now(),email=null,store_name=null where shop=$1",[shop])});
   if(topic==="shop/redact")await reserve(shop,async c=>{
     await c.query("delete from creatorvex.concept_sets where shop=$1",[shop]);
     await c.query("delete from creatorvex.shop_accounts where shop=$1",[shop]);
   });
+  entitlementCache.delete(shop);
   return res.sendStatus(200);
 });
 app.use(express.json({limit:"32kb"}));
@@ -51,8 +52,9 @@ app.get("/proxy/showcase-access",async(req,res)=>{
  if(!shop)return res.status(401).json({pro:false});
  const {rows:[account]}=await db.query("select shopify_id from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);
  if(!account)return res.json({pro:false});
- const state=await billing.status(account.shopify_id);
- res.json({pro:state.pro});
+ const hit=entitlementCache.get(shop);
+ if(hit&&hit.until>Date.now())return res.json({pro:hit.pro});
+ try{const token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});const pro=Boolean(activePro(data,{allowTest:billingTest()}));if(entitlementCache.size>2000)entitlementCache.clear();entitlementCache.set(shop,{pro,until:Date.now()+30000});res.json({pro})}catch{res.json({pro:false})}
 });
 app.use("/api",(req,res,next)=>{
   try{
@@ -76,7 +78,10 @@ async function exchange(req){
 async function admin(req,query,variables){
   const base="https://"+req.shop;
   const access_token=await exchange(req);
-  const r=await jsonRequest(base+"/admin/api/"+(process.env.SHOPIFY_API_VERSION||"2026-10")+"/graphql.json",{method:"POST",headers:{"Content-Type":"application/json","X-Shopify-Access-Token":access_token},body:JSON.stringify({query,variables})});
+  return graphqlWithToken(req.shop,access_token,query,variables);
+}
+async function graphqlWithToken(shop,access_token,query,variables){
+  const r=await jsonRequest("https://"+shop+"/admin/api/"+(process.env.SHOPIFY_API_VERSION||"2026-10")+"/graphql.json",{method:"POST",headers:{"Content-Type":"application/json","X-Shopify-Access-Token":access_token},body:JSON.stringify({query,variables})},10000);
   if(r.errors?.length||!r.data)throw new Error("Shopify product query failed");
   return r.data;
 }
@@ -100,21 +105,127 @@ async function shopProfile(req){
  const {shop}=await admin(req,"query { shop { id name email myshopifyDomain } }",{});
  return shop;
 }
-async function currentPlan(req,fresh=false){
- const profile=await shopProfile(req);
- const state=await billing.status(profile.id,{fresh});
- return {...state,pricingUrl:pricingUrl(req.shop)};
+const billingSecret=()=>process.env.SHOPIFY_API_SECRET.trim();
+async function billingLock(shop,fn){
+ const c=await db.connect();try{await c.query("begin");await c.query("set local lock_timeout='12s'");await c.query("select pg_advisory_xact_lock(726614,hashtext($1))",[shop]);const result=await fn(c);await c.query("commit");return result}catch(e){await c.query("rollback");throw e}finally{c.release()}
+}
+// Shopify expiring offline tokens; serialized refresh with encrypted storage.
+async function offlineToken(shop,req=null){
+ return billingLock(shop,async c=>{
+  const {rows:[account]}=await c.query("select shop from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);if(!account)throw fail(403,"Store is not installed.");
+  const {rows:[row]}=await c.query("select * from creatorvex.billing_sessions where shop=$1",[shop]);
+  let saved=null;try{if(row)saved=decrypt(row.token_ciphertext,shop,billingSecret())}catch{}
+  if(saved&&new Date(row.expires_at).getTime()>Date.now()+60000)return saved.access_token;
+  const exchangeOffline=()=>{if(!req)throw fail(503,"Reopen CreatorVex from Shopify Admin to renew access.");return {grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:offline-access-token",expiring:1}};
+  const tokenRequest=body=>jsonRequest("https://"+shop+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY.trim(),client_secret:billingSecret(),...body})},10000);
+  let result;
+  if(saved?.refresh_token&&new Date(row.refresh_expires_at).getTime()>Date.now()){
+   try{result=await tokenRequest({grant_type:"refresh_token",refresh_token:saved.refresh_token})}catch(e){if(!req)throw e;result=await tokenRequest(exchangeOffline())}
+  }else result=await tokenRequest(exchangeOffline());
+  if(!result.access_token||!result.refresh_token||!Number.isFinite(result.expires_in)||!Number.isFinite(result.refresh_token_expires_in))throw fail(503,"Shopify did not return an expiring offline token.");
+  await c.query("insert into creatorvex.billing_sessions(shop,token_ciphertext,expires_at,refresh_expires_at) values($1,$2,$3,$4) on conflict(shop) do update set token_ciphertext=excluded.token_ciphertext,expires_at=excluded.expires_at,refresh_expires_at=excluded.refresh_expires_at,updated_at=now()",[shop,encrypt({access_token:result.access_token,refresh_token:result.refresh_token},shop,billingSecret()),new Date(Date.now()+result.expires_in*1000),new Date(Date.now()+result.refresh_token_expires_in*1000)]);
+  return result.access_token
+ });
+}
+async function currentPlan(req){
+ const state=planFromSubscription(activePro(await admin(req,subscriptionQuery,{}),{allowTest:billingTest()}));
+ return state;
 }
 async function requirePro(req){
- const state=await currentPlan(req,true);
- if(!state.available)throw fail(503,"Shopify billing verification is not available. Try again later.");
+ let state;try{state=await currentPlan(req)}catch{throw fail(503,"Shopify billing verification unavailable. Try again later.")}
  if(!state.pro)throw fail(403,"CreatorVex Pro is required for the Video Showcase.");
+ // Storefront must work after the merchant closes the app.
+ const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
+ await offlineToken(req.shop,req);entitlementCache.delete(req.shop);
 }
-app.get("/api/billing",async(req,res)=>res.json(await currentPlan(req,true)));
+const purchaseQuery="query($id:ID!){node(id:$id){... on AppPurchaseOneTime{id name status test price{amount currencyCode}} ... on AppSubscription{id name status test}}}";
+async function reconcile(req){
+ const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and status in ('pending','active') and charge_id is not null order by created_at limit 50",[req.shop]);
+ for(const row of rows){
+  let charge;try{charge=(await admin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
+  if(!charge)continue;
+  if(row.kind==="credits"&&verifiedPurchase(row,charge)){
+   // One transaction: only a single successful pending->credited transition increments the wallet.
+   await reserve(req.shop,async c=>{
+    const claim=await c.query("update creatorvex.billing_checkouts set status='credited',confirmation_ciphertext=null,updated_at=now() where id=$1 and shop=$2 and status='pending' returning credits",[row.id,req.shop]);
+    if(claim.rowCount)await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",[req.shop,claim.rows[0].credits]);
+   });
+  }else if(row.kind==="pro"&&charge.status==="ACTIVE"&&charge.name===PRO_PLAN&&charge.test===row.test){
+   await db.query("update creatorvex.billing_checkouts set status='active',confirmation_ciphertext=null,updated_at=now() where id=$1 and status='pending'",[row.id]);
+  }else{
+   const terminal={DECLINED:"declined",EXPIRED:"expired",CANCELLED:"canceled"}[charge.status];
+   if(terminal)await db.query("update creatorvex.billing_checkouts set status=$2,confirmation_ciphertext=null,updated_at=now() where id=$1 and status in ('pending','active')",[row.id,terminal]);
+  }
+ }
+}
+function returnUrl(shop){
+ const url=new URL("/billing/return",process.env.SHOPIFY_APP_URL||"https://creatorvex-shopify.onrender.com");if(url.protocol!=="https:")throw fail(503,"Secure billing return URL is required.");
+ url.searchParams.set("shop",shop);return url.toString()
+}
+app.get("/billing/return",(req,res)=>{
+ const shop=String(req.query.shop||""),key=process.env.SHOPIFY_API_KEY.trim();
+ if(!shopPattern.test(shop)||!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(400);
+ // Return URL conveys no entitlement. The authenticated app reconciles using Shopify's API.
+ res.redirect(303,"https://"+shop+"/admin/apps/"+key+"?billing=return");
+});
+app.get("/api/billing",async(req,res)=>{
+ const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
+ const state=await currentPlan(req);if(state.pro){try{await offlineToken(req.shop,req)}catch{state.storefrontUnavailable=true}}
+ entitlementCache.delete(req.shop);
+ res.json({...state,testMode:billingTest(),creditValueCents:CREDIT_VALUE_CENTS});
+});
+app.post("/api/billing/start",async(req,res)=>{
+ const kind=req.body?.kind;if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");
+ const credits=kind==="credits"?req.body.quantity:0,amount=kind==="credits"?checkoutPrice(credits):PRO_PRICE_CENTS;
+ const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
+ const test=billingTest();
+ if(test){const {shop}=await admin(req,"query { shop { plan { partnerDevelopment } } }",{});if(shop?.plan?.partnerDevelopment!==true)throw fail(503,"Billing is in development test mode. Real charges are disabled.")}
+ await reconcile(req);
+ if(kind==="pro"&&(await currentPlan(req)).pro)return res.json({alreadyActive:true});
+ const checkout=await billingLock(req.shop,async c=>{
+  const {rows:[pending]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind=$2 and test=$3 and status in ('creating','pending','unknown') order by created_at desc limit 1",[req.shop,kind,test]);
+  if(pending){
+   if(pending.status==="pending"&&pending.confirmation_ciphertext&&pending.amount_cents===amount)return {confirmationUrl:checkoutUrl(decrypt(pending.confirmation_ciphertext,req.shop,billingSecret()))};
+   throw fail(409,"An earlier checkout is unresolved. Finish or decline it in Shopify and refresh; contact support if it cannot be found.");
+  }
+  const {rows:[row]}=await c.query("insert into creatorvex.billing_checkouts(shop,kind,credits,amount_cents,test) values($1,$2,$3,$4,$5) returning *",[req.shop,kind,credits,amount,test]);
+  // Commit the local intent even if Shopify's response is ambiguous. Never blindly retry a mutation.
+  let result;
+  try{
+   if(kind==="pro"){
+    const {rows:[prior]}=await c.query("select exists(select 1 from creatorvex.billing_checkouts where shop=$1 and kind='pro' and test=$2 and status in ('active','canceled')) as used",[req.shop,test]);
+    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:prior.used?0:TRIAL_DAYS,items:[{plan:{appRecurringPricingDetails:{interval:"EVERY_30_DAYS",price:{amount:"6.99",currencyCode:"USD"}}}}]});
+    result=data.appSubscriptionCreate;
+   }else{
+    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
+    result=data.appPurchaseOneTimeCreate;
+   }
+   if(result?.userErrors?.length&&!result?.appSubscription?.id&&!result?.appPurchaseOneTime?.id){
+    await c.query("update creatorvex.billing_checkouts set status='declined',updated_at=now() where id=$1",[row.id]);return {error:"Shopify rejected checkout. Verify Manual Pricing is enabled and your billing permissions."};
+   }
+   const id=kind==="pro"?result?.appSubscription?.id:result?.appPurchaseOneTime?.id;
+   if(!id)throw Error("Missing Shopify charge ID.");
+   const url=checkoutUrl(result.confirmationUrl);
+   await c.query("update creatorvex.billing_checkouts set charge_id=$2,confirmation_ciphertext=$3,status='pending',updated_at=now() where id=$1",[row.id,id,encrypt(url,req.shop,billingSecret())]);
+   return {confirmationUrl:url};
+  }catch{
+   await c.query("update creatorvex.billing_checkouts set status='unknown',updated_at=now() where id=$1",[row.id]);return {error:"Checkout could not be confirmed. Contact support before retrying."};
+  }
+ });
+ if(checkout.error)throw fail(502,checkout.error);
+ res.json(checkout)
+});
+app.post("/api/billing/cancel",async(req,res)=>{
+ const state=await currentPlan(req);if(!state.pro)return res.json({pro:false});
+ const data=await admin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:true){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
+ if(data.appSubscriptionCancel?.userErrors?.length||!data.appSubscriptionCancel?.appSubscription?.id)throw fail(502,"Shopify could not confirm cancellation.");
+ entitlementCache.delete(req.shop);await reconcile(req);res.json(await currentPlan(req))
+});
 app.get("/api/account",async(req,res)=>{
  const profile=await shopProfile(req);
- const credits=await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
- res.json({credits,creditValueCents:CREDIT_VALUE_CENTS});
+ await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
+ const {rows:[a]}=await db.query("select credits from creatorvex.shop_accounts where shop=$1",[req.shop]);
+ res.json({credits:a.credits,creditValueCents:CREDIT_VALUE_CENTS});
 });
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
