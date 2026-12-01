@@ -112,33 +112,10 @@ async function openShowcase(job,card){
  try{
   const state=await api("jobs/"+job.id+"/showcase");
   if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $6.99/month, 7-day Shopify trial.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
-  const labels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
-  const select=node("select");for(const [value,label] of Object.entries(labels)){const o=node("option",label);o.value=value;select.append(o)}select.value=state.layout;
-  const field=node("label","Product showcase layout");field.append(select);
-  const previews=node("div");previews.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:12px 0";
-  const choices=[];
-  for(const [value,label] of Object.entries(labels)){
-   const tile=button("",()=>{select.value=value;syncPreviews()},"secondary");
-   tile.style.cssText="display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px;border:1px solid #bbb;border-radius:10px;background:transparent;text-align:left;min-width:0";
-   const title=node("strong",label);title.style.fontSize="12px";
-   const mock=node("div");mock.style.cssText="display:grid;gap:4px;align-content:start;min-height:84px;grid-template-columns:repeat(3,minmax(0,1fr))";
-   if(value==="featured")mock.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";
-   for(let i=0;i<3;i++){
-    const clip=node("span","▶");clip.style.cssText="display:grid;place-items:center;aspect-ratio:3/4;border-radius:6px;color:white;font-size:12px;background:linear-gradient(145deg,#b8a99a,#62574f);overflow:hidden";
-    if(value==="stories"){clip.style.aspectRatio="1";clip.style.borderRadius="50%"}
-    if(value==="featured"&&i===0){clip.style.gridColumn="1/-1";clip.style.aspectRatio="16/9"}
-    if(value==="grid")clip.style.aspectRatio="3/4";
-    mock.append(clip);
-   }
-   if(value==="carousel"){mock.style.overflow="hidden";mock.style.gridTemplateColumns="repeat(3,38%)"}
-   if(value==="grid"){mock.style.gridTemplateColumns="repeat(2,minmax(0,1fr))"}
-   tile.append(title,mock);choices.push([value,tile]);previews.append(tile);
-  }
-  function syncPreviews(){for(const [value,tile] of choices){const selected=select.value===value;tile.setAttribute("aria-pressed",String(selected));tile.style.outline=selected?"2px solid #6750c8":"none";tile.style.outlineOffset="1px"}}
-  select.addEventListener("change",syncPreviews);syncPreviews();
+  const select={value:(await api("showcase-settings")).layout,disabled:false};
   const info=node("p",state.count+" video(s) in this product's showcase.");
-  const help=node("p","This layout applies to all showcase videos on this product. Review AI product accuracy before publishing.");
-  const add=button(state.added?"Save layout":"Add video to showcase",async()=>{
+  const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing.");
+  const add=button(state.added?"Published to showcase":"Add video to showcase",async()=>{
    if(!confirm(state.added?"Change the layout for this product?":"Publish this AI video to this product's showcase? This will not add it to the original gallery."))return;
    add.disabled=true;remove.disabled=true;select.disabled=true;
    try{
@@ -146,22 +123,23 @@ async function openShowcase(job,card){
     for(let i=0;i<30&&panel.isConnected;i++){
      info.textContent="Preparing Shopify-hosted video…";
      const result=await api("jobs/"+job.id+"/publish",{destination:"showcase",layout:select.value});
-     if(result.status==="showcase_published"){state.added=true;add.textContent="Save layout";info.textContent="Video published to showcase. "+result.count+" video(s).";return}
+     if(result.status==="showcase_published"){state.added=true;add.hidden=true;add.textContent="Published to showcase";info.textContent="Video published to showcase. "+result.count+" video(s).";return}
      if(result.status!=="processing"){info.textContent=result.error||"Status: "+result.status;return}
      await new Promise(r=>setTimeout(r,4000));
     }
     info.textContent="Still processing. Open this panel again to resume.";
    }catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
   });
+  add.hidden=state.added;
   const remove=button("Remove from showcase",async()=>{
    if(!confirm("Remove this video from the showcase? Its Shopify file and original gallery will not be deleted."))return;
    add.disabled=true;remove.disabled=true;select.disabled=true;
-   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" video(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
+   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.hidden=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" video(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
   },"secondary");remove.disabled=!state.added;
   const setup=node("section",null,"cvx-showcase-setup");
   const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=newAppsSection";link.target="_blank";link.rel="noopener noreferrer";
-  setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Choose a layout and publish your video below."));
-  panel.replaceChildren(node("h3","Video Showcase"),setup,field,previews,help,info,add,remove);
+  setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Publish your video below."));
+  panel.replaceChildren(node("h3","Video Showcase"),setup,help,info,add,remove);
  }catch(e){panel.replaceChildren(node("p",e.message))}
 }
 async function publish(job,b,info){
@@ -206,12 +184,41 @@ function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$(
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
 $("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>{const q=Number($("buyQuantity").value);$("buyCredits").textContent="Buy "+q+" credits — $"+(q*.2).toFixed(2)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
 
+function mountLayoutChoices(){
+ const select=$("showcaseLayout");
+ const labels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
+   const previews=node("div");previews.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:12px 0";
+  const choices=[];
+  for(const [value,label] of Object.entries(labels)){
+   const tile=button("",()=>{select.value=value;syncPreviews();renderSettingsPreview()},"secondary");
+   tile.style.cssText="display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px;border:1px solid #bbb;border-radius:10px;background:transparent;text-align:left;min-width:0";
+   const title=node("strong",label);title.style.fontSize="12px";
+   const mock=node("div");mock.style.cssText="display:grid;gap:4px;align-content:start;min-height:84px;grid-template-columns:repeat(3,minmax(0,1fr))";
+   if(value==="featured")mock.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";
+   for(let i=0;i<3;i++){
+    const clip=node("span","▶");clip.style.cssText="display:grid;place-items:center;aspect-ratio:3/4;border-radius:6px;color:white;font-size:12px;background:linear-gradient(145deg,#b8a99a,#62574f);overflow:hidden";
+    if(value==="stories"){clip.style.aspectRatio="1";clip.style.borderRadius="50%"}
+    if(value==="featured"&&i===0){clip.style.gridColumn="1/-1";clip.style.aspectRatio="16/9"}
+    if(value==="grid")clip.style.aspectRatio="3/4";
+    mock.append(clip);
+   }
+   if(value==="carousel"){mock.style.overflow="hidden";mock.style.gridTemplateColumns="repeat(3,38%)"}
+   if(value==="grid"){mock.style.gridTemplateColumns="repeat(2,minmax(0,1fr))"}
+   tile.append(title,mock);choices.push([value,tile]);previews.append(tile);
+  }
+  function syncPreviews(){for(const [value,tile] of choices){const selected=select.value===value;tile.setAttribute("aria-pressed",String(selected));tile.style.outline=selected?"2px solid #6750c8":"none";tile.style.outlineOffset="1px"}}
+  select.addEventListener("change",syncPreviews);syncPreviews();
+
+ $("layoutChoices").replaceChildren(previews);
+}
 function renderSettingsPreview(){
  const root=$("settingsPreview");const heading=node("strong",$("showcaseHeading").value||"See it in action");const row=node("div");row.style.cssText="display:flex;gap:8px;margin:10px 0";
  for(let i=0;i<3;i++){const clip=node("span",$("showcaseAutoplay").checked?"Muted preview":"▶");clip.style.cssText="display:grid;place-items:center;background:linear-gradient(145deg,#b8a99a,#62574f);color:white;border-radius:9px;font-size:11px;aspect-ratio:3/4;width:"+($("showcaseSize").value==="medium"?"120px":"88px");row.append(clip)}
  root.replaceChildren(heading,row);
 }
-$("settingsBtn").onclick=async()=>{ $("displaySettings").hidden=false;$("displaySettings").scrollIntoView({block:"start"});$("saveSettings").disabled=true;$("settingsStatus").textContent="Loading…";try{const s=await api("showcase-settings");$("showcaseHeading").value=s.heading;$("showcaseSize").value=s.size;$("showcaseAutoplay").checked=s.autoplay;$("showcaseLoop").checked=s.loop;renderSettingsPreview();$("settingsStatus").textContent="";$("saveSettings").disabled=false}catch(e){$("settingsStatus").textContent=e.message}};
+$("settingsBtn").onclick=async()=>{ $("displaySettings").hidden=false;$("displaySettings").scrollIntoView({block:"start"});$("saveSettings").disabled=true;$("settingsStatus").textContent="Loading…";try{const s=await api("showcase-settings");$("showcaseLayout").value=s.layout;mountLayoutChoices();$("showcaseHeading").value=s.heading;$("showcaseSize").value=s.size;$("showcaseAutoplay").checked=s.autoplay;$("showcaseLoop").checked=s.loop;renderSettingsPreview();$("settingsStatus").textContent="";$("saveSettings").disabled=false}catch(e){$("settingsStatus").textContent=e.message}};
 $("closeSettings").onclick=()=>{$("displaySettings").hidden=true};
-for(const id of ["showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"])$(id).addEventListener("input",renderSettingsPreview);
-$("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
+for(const id of ["showcaseLayout","showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"])$(id).addEventListener("input",renderSettingsPreview);
+$("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{layout:$("showcaseLayout").value,heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
+
+const page=new URLSearchParams(location.search).get("page");if(["creations","settings","billing"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();}
