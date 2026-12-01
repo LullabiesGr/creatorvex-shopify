@@ -93,7 +93,7 @@ app.get("/api/showcase-settings",async(req,res)=>{
 });
 app.post("/api/showcase-settings",async(req,res)=>{
  const b=req.body||{};
- if(typeof b.autoplay!=="boolean"||typeof b.loop!=="boolean"||typeof b.heading!=="string"||b.heading.length>80||!["compact","medium"].includes(b.size)||!layouts.includes(b.layout))throw fail(400,"Invalid display settings.");
+ if(typeof b.autoplay!=="boolean"||typeof b.loop!=="boolean"||typeof b.heading!=="string"||b.heading.length>80||!["compact","medium","large","full"].includes(b.size)||!layouts.includes(b.layout))throw fail(400,"Invalid display settings.");
  const settings={autoplay:b.autoplay,loop:b.loop,heading:b.heading,size:b.size,layout:b.layout};
  const d=await admin(req,"{currentAppInstallation{id}}");
  const result=await admin(req,"mutation($m:[MetafieldsSetInput!]!){metafieldsSet(metafields:$m){userErrors{message}}}",{m:[{ownerId:d.currentAppInstallation.id,namespace:"creatorvex",key:"display_settings",type:"json",value:JSON.stringify(settings)}]});
