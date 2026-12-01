@@ -115,6 +115,27 @@ async function openShowcase(job,card){
   const labels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
   const select=node("select");for(const [value,label] of Object.entries(labels)){const o=node("option",label);o.value=value;select.append(o)}select.value=state.layout;
   const field=node("label","Product showcase layout");field.append(select);
+  const previews=node("div");previews.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:12px 0";
+  const choices=[];
+  for(const [value,label] of Object.entries(labels)){
+   const tile=button("",()=>{select.value=value;syncPreviews()},"secondary");
+   tile.style.cssText="display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px;border:1px solid #bbb;border-radius:10px;background:transparent;text-align:left;min-width:0";
+   const title=node("strong",label);title.style.fontSize="12px";
+   const mock=node("div");mock.style.cssText="display:grid;gap:4px;align-content:start;min-height:84px;grid-template-columns:repeat(3,minmax(0,1fr))";
+   if(value==="featured")mock.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";
+   for(let i=0;i<3;i++){
+    const clip=node("span","▶");clip.style.cssText="display:grid;place-items:center;aspect-ratio:3/4;border-radius:6px;color:white;font-size:12px;background:linear-gradient(145deg,#b8a99a,#62574f);overflow:hidden";
+    if(value==="stories"){clip.style.aspectRatio="1";clip.style.borderRadius="50%"}
+    if(value==="featured"&&i===0){clip.style.gridColumn="1/-1";clip.style.aspectRatio="16/9"}
+    if(value==="grid")clip.style.aspectRatio="3/4";
+    mock.append(clip);
+   }
+   if(value==="carousel"){mock.style.overflow="hidden";mock.style.gridTemplateColumns="repeat(3,38%)"}
+   if(value==="grid"){mock.style.gridTemplateColumns="repeat(2,minmax(0,1fr))"}
+   tile.append(title,mock);choices.push([value,tile]);previews.append(tile);
+  }
+  function syncPreviews(){for(const [value,tile] of choices){const selected=select.value===value;tile.setAttribute("aria-pressed",String(selected));tile.style.outline=selected?"2px solid #6750c8":"none";tile.style.outlineOffset="1px"}}
+  select.addEventListener("change",syncPreviews);syncPreviews();
   const info=node("p",state.count+" video(s) in this product's showcase.");
   const help=node("p","This layout applies to all showcase videos on this product. Review AI product accuracy before publishing.");
   const add=button(state.added?"Save layout":"Add video to showcase",async()=>{
@@ -140,7 +161,7 @@ async function openShowcase(job,card){
   const setup=node("section",null,"cvx-showcase-setup");
   const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=newAppsSection";link.target="_blank";link.rel="noopener noreferrer";
   setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Choose a layout and publish your video below."));
-  panel.replaceChildren(node("h3","Video Showcase"),setup,field,help,info,add,remove);
+  panel.replaceChildren(node("h3","Video Showcase"),setup,field,previews,help,info,add,remove);
  }catch(e){panel.replaceChildren(node("p",e.message))}
 }
 async function publish(job,b,info){
