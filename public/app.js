@@ -116,7 +116,7 @@ async function openShowcase(job,card){
   const select=node("select");for(const [value,label] of Object.entries(labels)){const o=node("option",label);o.value=value;select.append(o)}select.value=state.layout;
   const field=node("label","Product showcase layout");field.append(select);
   const info=node("p",state.count+" video(s) in this product's showcase.");
-  const help=node("p","Optional: add the CreatorVex Video Showcase app block in your Shopify theme editor once. This layout applies to all showcase videos on this product. Review AI product accuracy before publishing.");
+  const help=node("p","This layout applies to all showcase videos on this product. Review AI product accuracy before publishing.");
   const add=button(state.added?"Save layout":"Add video to showcase",async()=>{
    if(!confirm(state.added?"Change the layout for this product?":"Publish this AI video to this product's showcase? This will not add it to the original gallery."))return;
    add.disabled=true;remove.disabled=true;select.disabled=true;
@@ -137,8 +137,10 @@ async function openShowcase(job,card){
    add.disabled=true;remove.disabled=true;select.disabled=true;
    try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" video(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
   },"secondary");remove.disabled=!state.added;
-  const link=node("a","Open Shopify theme editor");link.href="shopify://admin/themes/current/editor";link.target="_top";
-  panel.replaceChildren(node("h3","Video Showcase"),field,help,info,add,remove,link);
+  const setup=node("section",null,"cvx-showcase-setup");
+  const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=newAppsSection";link.target="_blank";link.rel="noopener noreferrer";
+  setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Choose a layout and publish your video below."));
+  panel.replaceChildren(node("h3","Video Showcase"),setup,field,help,info,add,remove);
  }catch(e){panel.replaceChildren(node("p",e.message))}
 }
 async function publish(job,b,info){
