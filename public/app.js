@@ -212,8 +212,8 @@ function mountLayoutChoices(){
  $("layoutChoices").replaceChildren(previews);
 }
 function renderSettingsPreview(){
- const root=$("settingsPreview");const heading=node("strong",$("showcaseHeading").value||"See it in action");const row=node("div");row.style.cssText="display:flex;gap:8px;margin:10px 0";
- for(let i=0;i<3;i++){const clip=node("span",$("showcaseAutoplay").checked?"Muted preview":"▶");clip.style.cssText="display:grid;place-items:center;background:linear-gradient(145deg,#b8a99a,#62574f);color:white;border-radius:9px;font-size:11px;aspect-ratio:3/4;width:"+($("showcaseSize").value==="medium"?"120px":"88px");row.append(clip)}
+ const root=$("settingsPreview");const heading=node("strong",$("showcaseHeading").value||"See it in action");const row=node("div");row.style.cssText="display:flex;gap:8px;margin:10px 0;overflow:hidden";
+ for(let i=0;i<3;i++){const clip=node("span",$("showcaseAutoplay").checked?"Muted preview":"▶");clip.style.cssText="display:grid;place-items:center;background:linear-gradient(145deg,#b8a99a,#62574f);color:white;border-radius:9px;font-size:11px;aspect-ratio:3/4;width:"+({compact:"88px",medium:"120px",large:"160px",full:"100%"}[$("showcaseSize").value]||"88px");row.append(clip)}
  root.replaceChildren(heading,row);
 }
 $("settingsBtn").onclick=async()=>{ $("displaySettings").hidden=false;$("displaySettings").scrollIntoView({block:"start"});$("saveSettings").disabled=true;$("settingsStatus").textContent="Loading…";try{const s=await api("showcase-settings");$("showcaseLayout").value=s.layout;mountLayoutChoices();$("showcaseHeading").value=s.heading;$("showcaseSize").value=s.size;$("showcaseAutoplay").checked=s.autoplay;$("showcaseLoop").checked=s.loop;renderSettingsPreview();$("settingsStatus").textContent="";$("saveSettings").disabled=false}catch(e){$("settingsStatus").textContent=e.message}};
