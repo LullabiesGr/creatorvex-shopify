@@ -4,7 +4,7 @@ application_url = "https://your-render-service.onrender.com"
 embedded = true
 
 [access_scopes]
-scopes = "read_products"
+scopes = "read_products,write_products,write_files"
 
 [auth]
 redirect_urls = ["https://your-render-service.onrender.com/"]

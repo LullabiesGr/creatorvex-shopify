@@ -1,0 +1,2 @@
+alter table creatorvex.concept_sets add column if not exists purpose text not null default 'advertising';
+alter table creatorvex.jobs add column if not exists model_id text not null default 'seedance25', add column if not exists duration integer not null default 5, add column if not exists aspect_ratio text not null default '9:16', add column if not exists resolution text not null default '720p', add column if not exists publish_status text not null default 'not_published', add column if not exists shopify_file_id text, add column if not exists publish_error text;

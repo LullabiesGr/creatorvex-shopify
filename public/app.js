@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
-let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null;
+let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
+const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
 const active=new Set(["submitting","queued","in_progress"]);
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
 function notice(text="",error=false){$("notice").textContent=text;$("notice").className=error?"error":""}
@@ -23,35 +24,81 @@ async function products(append=false){
   for(const p of r.products){
     const card=node("article",null,"tile");if(p.images[0]){const img=node("img");img.src=p.images[0];img.alt=p.title;img.loading="lazy";card.append(img)}
     card.append(node("h3",p.title),node("small",p.vendor||p.productType||"Product"));
-    const b=button("Create ad",()=>concepts(p));b.disabled=!p.images.length;card.append(b);$("products").append(card)
+    const b=button("Create video",()=>choosePurpose(p));b.disabled=!p.images.length;card.append(b);$("products").append(card)
   }
   if(!$("products").children.length)$("products").append(node("p","No products found."));
   cursor=r.pageInfo.endCursor;$("more").hidden=!r.pageInfo.hasNextPage
  }catch(e){if(current===epoch){notice(e.message,true);if(!append)$("products").replaceChildren(node("p","Unable to load catalog."))}}finally{$("more").disabled=false}
 }
 function show(section){for(const id of ["productsSection","conceptSection","videoSection"])$(id).hidden=id!==section}
+function choosePurpose(p){
+ ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
+ const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
+ $("concepts").replaceChildren(make("Advertising Video","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
+}
 async function concepts(p){
  const current=++epoch;chosen=p;selection=null;jobKey=null;notice();show("conceptSection");$("chosen").textContent=p.title;$("concepts").replaceChildren(loading("Your AI creative director is developing four concepts…"));
  try{
-  const r=await api("concepts",{productId:p.id});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
+  const r=await api("concepts",{productId:p.id,purpose});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
   r.concepts.forEach((c,i)=>{
-    const card=node("article",null,"tile");card.append(node("span",c.style,"pill"),node("h3",c.title),node("strong",c.hook),node("p",c.storyboard),node("small",c.visual_direction),node("p","CTA: "+c.cta),button("Generate 5s video",()=>generate(i)));$("concepts").append(card)
+    const card=node("article",null,"tile");card.append(node("span",c.style,"pill"),node("h3",c.title),node("strong",c.hook),node("p",c.storyboard),node("small",c.visual_direction),node("p","CTA: "+c.cta),button("Choose concept",()=>chooseSettings(i)));$("concepts").append(card)
   })
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>concepts(p),"secondary"))}}
 }
-async function generate(i){
+async function chooseSettings(i){
  if(!selection)return;
- if(!confirm("Generate one 5-second AI video? This uses a generation from your pilot allowance."))return;
+ const current=++epoch;
+ $("concepts").replaceChildren(loading("Loading video models…"));
+ try{models=(await api("models")).models;if(current!==epoch)return;
+ let model=models[0],duration=5,ratio=model.ratios[0];
+ const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
+ const durationSelect=node("select"),ratioSelect=node("select"),summary=node("p",null,"estimate");
+ function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("option",label(v));o.value=String(v);return o}));select.value=String(value)}
+ function refresh(){
+  for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
+  if(!model.durations.includes(duration))duration=model.durations[0];
+  if(!model.ratios.includes(ratio))ratio=purpose==="showcase"&&model.ratios.includes("1:1")?"1:1":model.ratios[0];
+  options(durationSelect,model.durations,duration,v=>v+" seconds");options(ratioSelect,model.ratios,ratio,v=>v==="source"?"Original image framing":v);
+  summary.textContent=model.name+" · "+model.resolution+" · "+duration+"s · "+model.tier+(model.startRate?" · API list price starts at $"+(model.startRate*duration).toFixed(2)+" (actual cost varies)":" · Actual API cost depends on settings");
+ }
+ for(const m of models){const b=button(m.name,()=>{model=m;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
+ const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);
+ durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};
+ if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
+ const config=node("div",null,"settings-row");config.append(dl,rl);
+ panel.append(node("h3",selection.concepts[i].title),node("p","Choose your generation model"),list,config,summary,button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio})),button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
+ }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
+}
+async function generate(i,config){
+ if(!selection)return;
+ if(!confirm("Generate this "+config.duration+"-second AI video? This uses your generation allowance."))return;
  const current=++epoch;const id=selection.id;jobKey=crypto.randomUUID();show("videoSection");notice();
  $("videoResult").replaceChildren(loading("Preparing the production prompt and submitting your video…"));
- try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey});if(current===epoch)await poll(job.id,current)}
+ try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey,...config});if(current===epoch)await poll(job.id,current)}
  catch(e){if(current===epoch){notice(e.message,true);$("videoResult").replaceChildren(node("p","Check My creations for the request before creating another video."))}}
 }
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
+ if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
+ if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,b,info));b.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b)}
  return card
+}
+async function publish(job,b,info){
+ if(!confirm("Add this AI video to the original Shopify product gallery? Existing media will remain unchanged."))return;
+ b.disabled=true;const current=epoch;
+ try{
+  for(let i=0;i<30&&current===epoch;i++){
+   info.textContent="Uploading or processing on Shopify…";
+   const r=await api("jobs/"+job.id+"/publish",{});
+   if(current!==epoch)return;
+   if(r.status==="published"){b.textContent="Added to product page";info.textContent="Video added to product gallery.";return}
+   if(r.status!=="processing"){info.textContent=r.error||"Status: "+r.status;b.disabled=["unknown","uploading","linking"].includes(r.status);return}
+   await new Promise(r=>setTimeout(r,4000));
+  }
+  info.textContent="Shopify is still processing. Use Add to product page again to resume.";b.disabled=false;
+ }catch(e){info.textContent=e.message;b.disabled=false}
 }
 async function poll(id,current){
  while(current===epoch){
@@ -78,4 +125,4 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;products();
+$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});products();

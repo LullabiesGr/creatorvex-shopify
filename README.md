@@ -26,3 +26,6 @@ No credentials or live resources are included. Run end-to-end Shopify, OpenAI, H
 - https://open.higgsfield.ai/models/bytedance/seedance-2.5/reference-to-video/api-reference
 - https://open.higgsfield.ai/quick-start
 - https://platform.openai.com/docs/guides/structured-outputs
+
+## Multi-model generation and product gallery
+Apply db/video_settings.sql to existing database before deploy. Model and duration validation are server-side. The catalog offers Wan 3.0 Prime, Kling 3.0 Turbo, Kling 4.0 and Seedance 2.5; Turbo inherits source framing. Published starting rates are informational, not merchant billing or guaranteed actual costs. Global weighted generation allowance defaults to 120 units per 24 hours (5s Wan=1, Turbo=2, Kling4=3, Seedance=4). For product gallery publishing release an app version with read_products,write_products,write_files and approve updated permissions in the merchant store. Merchant explicitly confirms upload. Shopify staged upload, fileCreate, fileStatus, fileUpdate referencesToAdd; no replacement of existing media. Maximum staged source 40 MiB, MP4 only. Provider URLs may expire; unknown file creation or linking requires manual reconciliation. No real generation or gallery publication is performed by deployment.
