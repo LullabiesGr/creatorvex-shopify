@@ -1,3 +1,4 @@
+import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
 const $=id=>document.getElementById(id);
 let creditBalance=null;
@@ -355,17 +356,69 @@ function openCreators(){
  refresh();
 }
 function mountUgc(p){
- const current=++epoch;purpose="ugc";let avatar=null;const panel=node("section",null,"settings");
- const preview=node("div",null,"creator-selected"),library=node("div"),form=node("div");
+ const current=++epoch;purpose="ugc";let avatar=null,available=[],preferred=null,loadRevision=0,submitting=false;
+ try{preferred=sessionStorage.getItem("creatorvex:selectedCreator")}catch{}
+ const panel=node("section",null,"settings ugc-setup"),preview=node("div",null,"creator-selected"),form=node("div"),status=node("p",null,"ugc-status");
+ status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+ const creatorLabel=node("label","AI Creator");creatorLabel.className="ugc-picker-label";
+ const picker=node("select");picker.setAttribute("aria-label","AI Creator");picker.disabled=true;creatorLabel.append(picker);
  const language=creatorSelect("Spoken language",["English","Greek","Spanish","French","German","Italian"]),environment=creatorSelect("Environment",["home","studio","outdoors","office","bathroom"]),style=creatorSelect("Presentation style",["natural","review","tutorial","energetic","premium"]);
- const custom=creatorField("s-text-area","Or write your own UGC prompt");custom.setAttribute("max-length","2000");
- const options=()=>({id:avatar.id,language:language.value,environment:environment.value,style:style.value});
- const proceed=button("Create UGC concepts",()=>{if(avatar&&current===epoch){purpose="ugc";concepts(p,undefined,options())}});
- const own=button("Continue with custom prompt",()=>{const value=String(custom.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}if(avatar&&current===epoch){purpose="ugc";concepts(p,value,options())}},"secondary");
- proceed.disabled=own.disabled=true;
- const select=c=>{avatar=c;const img=node("img");img.src=c.image_url;img.alt=c.name;img.className="creator-reference";preview.replaceChildren(img,node("strong",c.name),node("p","Selected creator · 0 credits to reuse"));proceed.disabled=own.disabled=false;try{sessionStorage.setItem("creatorvex:selectedCreator",c.id)}catch{}};
- const refresh=()=>renderCreatorLibrary(library,select);
- panel.append(node("h3","Select your AI creator"),preview,button("Create New Creator",()=>createCreatorForm(form,async c=>{if(c)select(c);await refresh()}),"secondary"),form,library,node("h3","UGC direction"),language,environment,style,proceed,custom,own,button("Back to video modes",()=>choosePurpose(p),"secondary"));
- $("concepts").replaceChildren(panel);refresh();
- try{const id=sessionStorage.getItem("creatorvex:selectedCreator");if(id)api("creators/"+id).then(c=>{if(current===epoch&&c.status==="completed"&&c.image_url&&!avatar)select(c)}).catch(()=>{})}catch{}
+ const custom=creatorField("s-text-area","Your UGC prompt (optional)");custom.setAttribute("max-length","2000");custom.setAttribute("placeholder","Describe what the creator says or does…");
+ function submit(useCustom){
+  if(submitting||current!==epoch)return;
+  try{
+   const request=ugcRequest(avatar,language.value||"English",environment.value||"home",style.value||"natural",useCustom?String(custom.value||""):undefined);
+   submitting=true;sync();purpose="ugc";concepts(p,request.customPrompt,request.creator);
+  }catch(e){status.textContent=e.message;notice(e.message,true)}
+ }
+ const proceed=button("Create UGC concepts",()=>submit(false));
+ const own=button("Continue with custom prompt",()=>submit(true),"secondary");
+ function sync(){
+  proceed.disabled=!avatar||submitting;
+  own.disabled=!avatar||submitting||!String(custom.value||"").trim();
+ }
+ function select(c){
+  if(current!==epoch)return;
+  avatar=c||null;picker.value=avatar?.id||"";
+  if(!avatar){preview.replaceChildren();sync();return}
+  const img=node("img");img.src=avatar.image_url;img.alt=avatar.name;img.className="creator-reference";
+  preview.replaceChildren(img,node("div",null,"ugc-selected-description"));
+  preview.lastChild.append(node("strong",avatar.name),node("p","Selected · Free to reuse"));
+  status.textContent="Creator selected. Generate concepts or use your own prompt.";
+  preferred=avatar.id;try{sessionStorage.setItem("creatorvex:selectedCreator",avatar.id)}catch{}
+  sync();
+ }
+ function populate(rows,preferredId){
+  available=readyCreators(rows);
+  picker.replaceChildren();
+  if(!available.length){
+   const opt=node("option","No ready creators yet");opt.value="";picker.append(opt);picker.disabled=true;
+   select(null);status.textContent="Create a new AI creator to start UGC generation.";return
+  }
+  for(const [label,isDefault] of [["My Creators",false],["Free Creators",true]]){
+   const group=node("optgroup");group.label=label;
+   for(const c of available.filter(c=>Boolean(c.is_default)===isDefault)){const o=node("option",c.name);o.value=c.id;group.append(o)}
+   if(group.children.length)picker.append(group);
+  }
+  picker.disabled=false;select(chooseReadyCreator(available,preferredId||avatar?.id,preferred));
+ }
+ async function refresh(preferredId){
+  const revision=++loadRevision;
+  if(!avatar)status.textContent="Loading your AI creators…";
+  try{
+   const r=await api("creators");
+   if(current!==epoch||revision!==loadRevision)return;
+   populate(r.creators,preferredId);
+  }catch(e){if(current===epoch&&revision===loadRevision){status.textContent=e.message+" Use Reload creators to try again.";sync()}}
+ }
+ picker.addEventListener("change",()=>{const c=available.find(x=>x.id===picker.value);select(c)});
+ custom.addEventListener("input",sync);custom.addEventListener("change",sync);
+ const actions=node("div",null,"ugc-action-row");
+ const create=button("Create new creator",()=>{if(form.children.length){form.replaceChildren();return}createCreatorForm(form,async c=>{if(c&&current===epoch){populate([...available.filter(x=>x.id!==c.id),c],c.id);form.replaceChildren()}await refresh(c?.id)})},"secondary");
+ actions.append(create,button("Reload creators",()=>refresh(),"secondary"));
+ const identity=node("div",null,"ugc-identity");identity.append(creatorLabel,preview,actions,form,status);
+ const direction=node("div",null,"creator-fields");direction.append(language,environment,style);
+ const customBox=node("s-section");customBox.setAttribute("heading","Or use your own prompt");customBox.append(custom,own);
+ panel.append(node("h3","UGC Video"),node("p","Select your creator and video style. Your product and creator images will be confirmed before video generation."),identity,node("h3","UGC direction"),direction,proceed,customBox,button("Back to video modes",()=>choosePurpose(p),"secondary"));
+ $("concepts").replaceChildren(panel);sync();refresh();
 }
