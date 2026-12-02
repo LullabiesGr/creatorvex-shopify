@@ -291,12 +291,6 @@ app.post("/api/jobs",async(req,res)=>{
     const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);
     if(!refs.length||JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw fail(400,"Confirm the exact product reference photos before generating.");
     if(set.purpose==="ugc"){assertUgcConfirmation(set.product,s,req.body);await assertCreatorCurrent(c,req.shop,set.product.creator);}
-    const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
-    if(r.n>=limit("DAILY_VIDEO_LIMIT",3))throw fail(429,"Daily video limit reached.");
-    const {rows:[total]}=await c.query("select count(*)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
-    if(total.n>=limit("GLOBAL_DAILY_VIDEO_LIMIT",30))throw fail(429,"Studio daily video capacity reached. Try again later.");
-    const {rows:[usage]}=await c.query("select coalesce(sum(duration*(case model_id when 'wan-prime' then 1 when 'kling-turbo' then 2 when 'kling4' then 3 else 4 end)),0)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
-    if(usage.n+s.units*5>limit("GLOBAL_DAILY_VIDEO_UNITS",120)*5)throw fail(429,"Studio daily generation capacity reached.");
     const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false,sceneDirection}
   });
   if(existing)return res.json(job);
