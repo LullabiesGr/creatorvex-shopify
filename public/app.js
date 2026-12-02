@@ -53,12 +53,12 @@ function modeExample(kind){
  const root=node("div",null,"mode-example");root.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:12px 0;align-items:start";root.hidden=true;root.style.display="none";
  const makeColumn=(label,media)=>{const col=node("div");col.style.cssText="min-width:0;display:grid;gap:6px";col.append(node("small",label),media);return col};
  const img=node("img");img.alt="Example reference image";img.loading="eager";img.style.cssText="width:100%;aspect-ratio:2/3;object-fit:contain;background:#f4f4f4;border-radius:8px;display:block";
- const video=node("video");video.controls=true;video.playsInline=true;video.preload="none";video.poster=base+"-input.webp";video.style.cssText=img.style.cssText;video.setAttribute("aria-label","Example generated video");
+ const video=node("video");video.controls=true;video.playsInline=true;video.preload="none";video.poster=base+"-input.jpg";video.style.cssText=img.style.cssText;video.setAttribute("aria-label","Example generated video");
  const failed=()=>{root.hidden=true;root.style.display="none"};
  img.addEventListener("load",()=>{root.hidden=false;root.style.display="grid"},{once:true});
  img.addEventListener("error",failed,{once:true});video.addEventListener("error",()=>{video.replaceWith(node("small","Example video unavailable."))},{once:true});
  video.addEventListener("play",()=>{for(const other of document.querySelectorAll(".mode-example video"))if(other!==video)other.pause()});
- root.append(makeColumn("Reference image",img),makeColumn("Generated video",video));img.src=base+"-input.webp";video.src=base+"-output.mp4";return root;
+ root.append(makeColumn("Reference image",img),makeColumn("Generated video",video));img.src=base+"-input.jpg";video.src=base+"-output.mp4";return root;
 }
 function choosePurpose(p){
  ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
