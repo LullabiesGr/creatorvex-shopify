@@ -17,3 +17,32 @@
 .product-reference-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.reference-excluded img{opacity:.42}.reference-excluded small{text-decoration:line-through}.preview-saved{color:#17643a;font-size:13px}.saved-preview-card img{height:auto;max-height:300px;aspect-ratio:3/4;object-fit:contain}.saved-preview-card .creator-actions{align-items:center}#morePreviews{margin-top:12px}
 
 .model-recommended-badge{display:inline-block;margin-inline-start:8px;padding:2px 7px;border-radius:999px;background:#d9f5df;color:#174e2d;font-size:10px;font-weight:700;line-height:1.55;white-space:nowrap;vertical-align:middle;border:1px solid #a6dcb4}.model-option .model-recommended-badge{box-sizing:border-box}
+
+/* Settings uses the actual theme extension stylesheet; only the outer simulator and
+   admin-global element reset rules live here. No storefront changes or analytics. */
+.showcase-layout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px;margin:12px 0 20px}
+button.showcase-layout-choice{background:#fff;color:#25232a;border:1px solid #dcdbe2;border-radius:12px;display:grid;gap:10px;padding:12px;min-width:0;text-align:left;align-content:start}
+.showcase-layout-choice strong{font-size:12px;line-height:1.35}.showcase-layout-choice[aria-pressed=true]{border-color:#6744df;box-shadow:0 0 0 1px #6744df;background:#faf8ff}
+.showcase-choice-art{height:115px;padding:8px;background:#f2efe9;border-radius:8px;overflow:hidden}
+.showcase-choice-art .cvx-showcase{margin:0;width:100%;max-width:100%;pointer-events:none}.showcase-choice-art .cvx-track{gap:4px;padding-bottom:0;overflow:hidden}
+.showcase-choice-art .cvx-showcase[data-layout=carousel] .cvx-track{grid-auto-columns:37%}
+.showcase-choice-art .cvx-showcase[data-layout=grid] .cvx-track{grid-template-columns:repeat(3,minmax(0,1fr))}
+.showcase-choice-art .cvx-showcase[data-layout=featured] .cvx-track{grid-template-columns:repeat(3,minmax(0,1fr))}
+.showcase-choice-art .cvx-showcase[data-layout=featured] .cvx-item:first-child{max-width:75%}
+.showcase-choice-art .cvx-showcase[data-layout=stories] .cvx-track{grid-auto-columns:29%}
+.showcase-choice-art .cvx-preview{border-radius:5px;max-height:76px}.showcase-choice-art .cvx-showcase[data-layout=stories] .cvx-preview{border-radius:50%;border:0}
+.showcase-choice-art .cvx-showcase[data-layout=featured] .cvx-item:first-child .cvx-preview{max-height:52px}
+#settingsPreview{margin:18px 0;border:1px solid #e3e1e8;border-radius:13px;overflow:hidden;background:#fff}
+.showcase-preview-toolbar{padding:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #e3e1e8}
+.showcase-preview-toolbar strong,.showcase-preview-toolbar small{display:block}.showcase-preview-toolbar small{font-size:11px;margin-top:3px}
+.showcase-device-switch{display:flex;gap:3px;background:#f1f0f3;padding:3px;border-radius:8px}.showcase-device-switch button{font-size:11px;padding:6px 10px;background:transparent;color:#4f4b58;border:0;border-radius:5px}
+.showcase-device-switch button[aria-pressed=true]{background:white;color:#24212a;box-shadow:0 1px 3px #0001}
+.showcase-stage{background:#eae8ed;padding:24px;min-width:0;display:grid;justify-items:center}
+.showcase-product-frame{min-width:0;width:100%;max-width:460px;background:#f4f1eb;color:#171714;padding:20px;border-radius:10px;box-shadow:0 4px 14px #0000000e;transition:max-width .15s}
+.showcase-product-frame.mobile{max-width:320px;padding:15px}.showcase-preview-eyebrow{font-size:9px;font-weight:650;letter-spacing:1.4px;color:#716b60;border-bottom:1px solid #d9d4ca;padding-bottom:9px;margin-bottom:12px}
+.showcase-product-frame .cvx-showcase{margin:0}.showcase-product-frame .cvx-preview{padding:0;border:0;font:inherit;background:#202124;color:#fff}.showcase-product-frame .cvx-preview:disabled{opacity:1;cursor:default}
+.showcase-product-frame .cvx-showcase[data-layout=stories] .cvx-preview{border:2px solid currentColor}
+.showcase-product-frame .cvx-inline-preview{display:block;margin:0;max-width:none;max-height:none;border-radius:0;background:transparent}
+.showcase-product-frame .cvx-dialog video{margin:0;border-radius:0;max-height:68vh}.showcase-product-frame .cvx-nav button,.showcase-product-frame .cvx-dialog-nav button{font-weight:500}
+.showcase-preview-note{padding:10px 14px;margin:0;color:#6b6774;font-size:11px}
+@media(max-width:600px){.showcase-stage{padding:12px}.showcase-product-frame{padding:12px}.showcase-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

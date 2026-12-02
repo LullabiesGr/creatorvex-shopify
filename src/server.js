@@ -8,6 +8,7 @@ import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
+import {previewClips,creationClips} from "./settings-preview.js";
 import express from "express";
 import {validateShopifyToken} from "./auth.js";
 import pg from "pg";
@@ -43,6 +44,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
   return res.sendStatus(200);
 });
 app.use(express.json({limit:"32kb"}));
+app.get("/static/storefront-showcase.css",(req,res)=>res.sendFile(new URL("../extensions/creatorvex-showcase/assets/showcase.css",import.meta.url).pathname));
 app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
 app.get(["/","/welcome"],async(req,res,next)=>{
   if(req.path==="/"&&isEmbeddedEntry(req.query))return next();
@@ -105,6 +107,14 @@ app.get("/api/showcase-settings",async(req,res)=>{
  const d=await admin(req,'{currentAppInstallation{id metafield(namespace:"creatorvex",key:"display_settings"){value}}}');
  let saved={};try{saved=JSON.parse(d.currentAppInstallation.metafield?.value||"{}")}catch{}
  res.json({...showcaseDefaults,...saved});
+});
+app.get("/api/showcase-preview",async(req,res)=>{
+ const {rows}=await db.query("select j.video_url,j.shopify_file_id,c.product->>'id' as product_id,c.product->>'title' as product_title,c.product->'images'->>0 as poster from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id and c.shop=j.shop where j.shop=$1 and j.status='completed' and j.video_url is not null order by j.created_at desc limit 30",[req.shop]);
+ const candidates=[...new Set(rows.filter(r=>r.shopify_file_id).map(r=>r.product_id))].slice(0,3);
+ for(const id of candidates){
+  try{const {config}=await getShowcase((q,v)=>admin(req,q,v),id),clips=previewClips(config.videos);if(clips.length)return res.json({source:"published",productTitle:rows.find(r=>r.product_id===id)?.product_title||"Product",clips})}catch{}
+ }
+ const clips=creationClips(rows);res.json({source:clips.length?"creations":"demo",clips});
 });
 app.post("/api/showcase-settings",async(req,res)=>{
  const b=req.body||{};
