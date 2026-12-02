@@ -1,4 +1,6 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
+import {installPreviews,previewDirection} from "./previews.js";
+import {installAnalytics} from "./analytics.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
@@ -40,7 +42,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
 });
 app.use(express.json({limit:"32kb"}));
 app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
-app.get(["/","/creators","/creations","/settings","/billing"],async(req,res)=>{
+app.get(["/","/creators","/creations","/settings","/billing","/analytics"],async(req,res)=>{
   const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
@@ -244,6 +246,8 @@ app.get("/api/account",async(req,res)=>{
  res.json({credits:a.credits,creditValueCents:CREDIT_VALUE_CENTS});
 });
 installCreators(app,{db,reserve,shopProfile});
+installPreviews(app,{db,reserve,shopProfile});
+installAnalytics(app,{db,currentPlan});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
@@ -275,7 +279,7 @@ app.post("/api/jobs",async(req,res)=>{
   if(!uuid.test(conceptSetId||"")||!uuid.test(idempotencyKey||"")||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3)throw fail(400,"Invalid selection.");
   // Recheck the live Shopify grant before reserving any paid video request.
   const profile=await shopProfile(req);
-  const {job,set,existing}=await reserve(req.shop,async c=>{
+  const {job,set,existing,sceneDirection}=await reserve(req.shop,async c=>{
     const balance=await ensureAccount(c,req.shop,profile);
     const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
     if(previous.rows[0])return {job:previous.rows[0],existing:true};
@@ -283,6 +287,7 @@ app.post("/api/jobs",async(req,res)=>{
     if(balance<generationCredits(s.credits))throw fail(402,"Not enough credits. This video needs "+s.credits+" credits.");
     const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
+    const sceneDirection=await previewDirection(c,req.shop,conceptSetId,conceptIndex,req.body.previewId);
     const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);
     if(!refs.length||JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw fail(400,"Confirm the exact product reference photos before generating.");
     if(set.purpose==="ugc"){assertUgcConfirmation(set.product,s,req.body);await assertCreatorCurrent(c,req.shop,set.product.creator);}
@@ -292,11 +297,11 @@ app.post("/api/jobs",async(req,res)=>{
     if(total.n>=limit("GLOBAL_DAILY_VIDEO_LIMIT",30))throw fail(429,"Studio daily video capacity reached. Try again later.");
     const {rows:[usage]}=await c.query("select coalesce(sum(duration*(case model_id when 'wan-prime' then 1 when 'kling-turbo' then 2 when 'kling4' then 3 else 4 end)),0)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
     if(usage.n+s.units*5>limit("GLOBAL_DAILY_VIDEO_UNITS",120)*5)throw fail(429,"Studio daily generation capacity reached.");
-    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false}
+    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false,sceneDirection}
   });
   if(existing)return res.json(job);
   let prompt;
-  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose);if(set.purpose==="ugc")prompt=referencePrompt(set.product,prompt)}
+  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose);if(sceneDirection)prompt+="\nApproved scene direction: "+sceneDirection;if(set.purpose==="ugc")prompt=referencePrompt(set.product,prompt)}
   catch{
     await reserve(req.shop,async c=>{
       const updated=await c.query("update creatorvex.jobs set status='failed',error='Prompt generation failed; credits returned',updated_at=now() where id=$1 and shop=$2 and status='submitting'",[job.id,req.shop]);

@@ -4,7 +4,7 @@
 <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
 <script src="https://cdn.shopify.com/shopifycloud/polaris.js"></script>
 <link rel="stylesheet" href="/static/style.css"><title>CreatorVex AI Video Ads</title></head>
-<body><s-app-nav><s-link href="/" rel="home">Studio</s-link><s-link href="/creators">AI Creators</s-link><s-link href="/creations">My Creations</s-link><s-link href="/settings">Settings</s-link><s-link href="/billing">Billing</s-link></s-app-nav>
+<body><s-app-nav><s-link href="/" rel="home">Studio</s-link><s-link href="/creators">AI Creators</s-link><s-link href="/creations">My Creations</s-link><s-link href="/analytics">Analytics</s-link><s-link href="/settings">Settings</s-link><s-link href="/billing">Billing</s-link></s-app-nav>
 <main><header><div class="brand"><span class="mark">CV</span><div><strong>CreatorVex</strong><small>AI VIDEO ADS</small></div></div><div class="header-actions"><span id="creditBalance" class="credit-balance" role="status" aria-live="polite">Credits: …</span><s-button id="settingsBtn" hidden variant="primary">Settings</s-button><s-button id="plansBtn" hidden variant="primary">Plans</s-button><s-button id="historyBtn" hidden variant="primary">My creations</s-button></div></header>
 <section class="hero"><span class="eyebrow">THE CREATIVE STUDIO</span><h1>Make your products impossible to ignore.</h1><p>Choose a product. Pick a creative concept. Turn it into a cinematic video ad.</p><div class="steps"><span>01 Product</span><span>02 Concept</span><span>03 Video</span></div></section>
 <div id="notice" role="status" aria-live="polite"></div>
@@ -13,6 +13,7 @@
 <section id="conceptSection" class="panel" hidden><div class="heading"><div><h2>Choose your ad concept</h2><p id="chosen"></p></div><s-button id="back" variant="secondary" >Change product</s-button></div><div id="concepts" class="concept-grid"></div></section>
 <section id="videoSection" class="panel" hidden><h2>Your creation</h2><div id="videoResult"></div><s-button id="newBtn" variant="secondary" >Create another ad</s-button></section></section>
 <section id="creatorsPage" class="panel" hidden><s-page heading="AI Creators"><s-section heading="Build your creator library"><s-paragraph>Choose a free creator or create a reusable fictional AI influencer for 1 credit. Reuse is free.</s-paragraph><s-button id="newCreator" variant="primary">Create New Creator</s-button><div id="creatorForm"></div></s-section><div id="creatorLibrary"></div></s-page></section>
+<section id="analyticsPage" class="panel" hidden><s-page heading="Video Performance"><div id="analyticsContent"></div></s-page></section>
 <section id="history" class="panel" hidden><div class="heading"><h2>My creations</h2><s-button id="studioBtn" variant="secondary" >Back to studio</s-button></div><div id="jobs" class="grid"></div></section>
 <footer>AI-generated creative · Review product accuracy before using any ad.</footer></main>
 <script type="module" src="/static/app.js"></script></body></html>
