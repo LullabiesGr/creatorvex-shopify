@@ -39,7 +39,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
 });
 app.use(express.json({limit:"32kb"}));
 app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
-app.get("/",async(req,res)=>{
+app.get(["/","/creations","/settings","/billing"],async(req,res)=>{
   const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
