@@ -1,3 +1,4 @@
+import {createHmac,timingSafeEqual} from "node:crypto";
 import {ensureAccount,debitCredits,refundBeforeSubmission} from "./credits.js";
 import {assertCreatorCurrent,imageType} from "./creators.js";
 import {jsonRequest} from "./providers.js";
@@ -12,7 +13,15 @@ export function previewPayload(product,concept,purpose,direction=""){
  return {model:PREVIEW_MODEL,images:refs.map(image_url=>({image_url})),prompt,size:"1024x1536",quality:"low",complexity:"low",output_format:"jpeg",output_compression:85,n:1};
 }
 const columns="id,concept_set_id,concept_index,direction,status,error_message,created_at,updated_at";
-const view=r=>({...r,image_url:r.image_bytes?"data:image/jpeg;base64,"+r.image_bytes.toString("base64"):null,image_bytes:undefined});
+const previewOrigin=()=>{const u=new URL(process.env.SHOPIFY_APP_URL||"https://creatorvex-shopify.onrender.com");if(u.protocol!=="https:"||u.username||u.password)throw Error("Invalid app origin");return u.origin};
+const sigFor=(id,digest,exp,secret)=>createHmac("sha256",secret).update("scene-preview:v1:"+id+":"+digest+":"+exp).digest("hex");
+export function previewLink(id,digest,secret=process.env.SHOPIFY_API_SECRET.trim(),origin=previewOrigin(),now=Date.now()){
+ const exp=Math.floor(now/1000)+86400;return origin+"/preview-image/"+id+"?v="+digest+"&e="+exp+"&sig="+sigFor(id,digest,exp,secret);
+}
+export function validPreviewSignature(id,digest,exp,sig,secret,now=Date.now()){
+ return typeof id==="string"&&uuid.test(id)&&typeof digest==="string"&&/^[a-f0-9]{64}$/.test(digest)&&typeof exp==="string"&&/^\d{1,12}$/.test(exp)&&Number(exp)>Math.floor(now/1000)&&typeof sig==="string"&&/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,"hex"),Buffer.from(sigFor(id,digest,exp,secret),"hex"));
+}
+const view=r=>({...r,image_url:r.image_bytes?"data:image/jpeg;base64,"+r.image_bytes.toString("base64"):null,reference_url:r.digest&&r.status==="completed"?previewLink(r.id,r.digest):null,digest:undefined,image_bytes:undefined});
 export function installPreviews(app,{db,reserve,shopProfile}){
  async function failPreview(shop,id,msg,stale=false){
   return reserve(shop,async c=>{const r=await c.query("update creatorvex.scene_previews set status='failed',error_message=$1,updated_at=now() where id=$2 and shop=$3 and status='processing'"+(stale?" and updated_at<now()-interval '5 minutes'":"")+" returning id",[msg,id,shop]);if(r.rowCount)await refundBeforeSubmission(c,shop,id)});
@@ -29,6 +38,13 @@ export function installPreviews(app,{db,reserve,shopProfile}){
   const {rows}=await db.query("select id,shop from creatorvex.scene_previews where status='processing' and updated_at<now()-interval '5 minutes' and ($1::text is null or shop=$1) limit 30",[shop]);
   for(const row of rows)await failPreview(row.shop,row.id,"Preview timed out. Credit returned.",true);
  }
+ app.get("/preview-image/:id",async(req,res)=>{
+  const {id}=req.params,{v,e,sig}=req.query;
+  if(!validPreviewSignature(id,v,e,sig,process.env.SHOPIFY_API_SECRET.trim()))return res.sendStatus(404);
+  const {rows:[r]}=await db.query("select image_bytes from creatorvex.scene_previews where id=$1 and status='completed' and encode(sha256(image_bytes),'hex')=$2",[id,v]);
+  if(!r)return res.sendStatus(404);
+  res.set({"Content-Type":"image/jpeg","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}).send(r.image_bytes);
+ });
  app.get("/api/previews",async(req,res)=>{
   const id=req.query.conceptSetId;if(typeof id!=="string"||!uuid.test(id))throw fail(400,"Invalid concept set.");
   await recover(req.shop);
@@ -37,7 +53,7 @@ export function installPreviews(app,{db,reserve,shopProfile}){
  app.get("/api/previews/:id",async(req,res)=>{
   if(!uuid.test(req.params.id))throw fail(400,"Invalid preview.");
   await recover(req.shop);
-  const {rows:[row]}=await db.query("select "+columns+",image_bytes from creatorvex.scene_previews where shop=$1 and id=$2",[req.shop,req.params.id]);
+  const {rows:[row]}=await db.query("select "+columns+",image_bytes,encode(sha256(image_bytes),'hex') as digest from creatorvex.scene_previews where shop=$1 and id=$2",[req.shop,req.params.id]);
   if(!row)throw fail(404,"Preview not found.");res.json(view(row));
  });
  app.post("/api/previews",async(req,res)=>{
@@ -67,4 +83,14 @@ export async function previewDirection(c,shop,setId,index,id){
  if(typeof id!=="string"||!uuid.test(id))throw fail(400,"Invalid preview selection.");
  const {rows:[r]}=await c.query("select direction from creatorvex.scene_previews where id=$1 and shop=$2 and concept_set_id=$3 and concept_index=$4 and status='completed'",[id,shop,setId,index]);
  if(!r)throw fail(400,"Preview does not belong to this concept.");return r.direction;
+}
+
+export async function resolvePreviewReference(c,shop,setId,index,id,url,usage){
+ if(typeof id!=="string"||!uuid.test(id))throw fail(400,"Invalid preview selection.");
+ const {rows:[r]}=await c.query("select direction,encode(sha256(image_bytes),'hex') as digest from creatorvex.scene_previews where id=$1 and shop=$2 and concept_set_id=$3 and concept_index=$4 and status='completed' for share",[id,shop,setId,index]);
+ if(!r?.digest)throw fail(400,"Preview does not belong to this concept.");
+ if(usage==="prompt_only")return {direction:r.direction,url:null};
+ let u;try{u=new URL(url)}catch{throw fail(400,"Invalid preview image reference. Reload preview.")}
+ if(u.origin!==previewOrigin()||u.pathname!=="/preview-image/"+id||u.searchParams.get("v")!==r.digest||!validPreviewSignature(id,r.digest,u.searchParams.get("e"),u.searchParams.get("sig"),process.env.SHOPIFY_API_SECRET.trim()))throw fail(409,"Preview reference expired or changed. Reload preview.");
+ return {direction:r.direction,url:u.href};
 }

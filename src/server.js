@@ -1,5 +1,6 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
-import {installPreviews,previewDirection} from "./previews.js";
+import {installPreviews,resolvePreviewReference} from "./previews.js";
+import {referencePlan,referenceInstructions,confirmPlan} from "../public/reference-plan.js";
 import {installAnalytics} from "./analytics.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
@@ -279,7 +280,7 @@ app.post("/api/jobs",async(req,res)=>{
   if(!uuid.test(conceptSetId||"")||!uuid.test(idempotencyKey||"")||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3)throw fail(400,"Invalid selection.");
   // Recheck the live Shopify grant before reserving any paid video request.
   const profile=await shopProfile(req);
-  const {job,set,existing,sceneDirection}=await reserve(req.shop,async c=>{
+  const {job,set,existing,sceneDirection,finalPlan}=await reserve(req.shop,async c=>{
     const balance=await ensureAccount(c,req.shop,profile);
     const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
     if(previous.rows[0])return {job:previous.rows[0],existing:true};
@@ -287,15 +288,21 @@ app.post("/api/jobs",async(req,res)=>{
     if(balance<generationCredits(s.credits))throw fail(402,"Not enough credits. This video needs "+s.credits+" credits.");
     const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
-    const sceneDirection=await previewDirection(c,req.shop,conceptSetId,conceptIndex,req.body.previewId);
-    const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);
-    if(!refs.length||JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw fail(400,"Confirm the exact product reference photos before generating.");
-    if(set.purpose==="ugc"){assertUgcConfirmation(set.product,s,req.body);await assertCreatorCurrent(c,req.shop,set.product.creator);}
-    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false,sceneDirection}
+    const usage=req.body.previewUsage??(req.body.previewId?"prompt_only":"none");
+    if(!["none","prompt_only","replace_creator","replace_product"].includes(usage))throw fail(400,"Invalid preview usage.");
+    const preview=usage==="none"?{direction:"",url:null}:await resolvePreviewReference(c,req.shop,conceptSetId,conceptIndex,req.body.previewId,req.body.previewReferenceUrl,usage);
+    const sceneDirection=preview.direction;
+    let finalPlan;
+    try{finalPlan=referencePlan(set.product,s.model,set.purpose,usage,req.body.replaceProductIndex,preview.url);
+     if(req.body.confirmedFinalReferences!==undefined||usage.startsWith("replace_"))confirmPlan(finalPlan,req.body);
+     else{const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);if(JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw Error("Confirm the exact product reference photos before generating.");if(set.purpose==="ugc")assertUgcConfirmation(set.product,s,req.body);}
+    }catch(e){throw fail(400,e.message)}
+    if(set.purpose==="ugc"){if(s.audio!==true)throw fail(400,"UGC requires audio.");await assertCreatorCurrent(c,req.shop,set.product.creator);}
+    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false,sceneDirection,finalPlan}
   });
   if(existing)return res.json(job);
   let prompt;
-  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose);if(sceneDirection)prompt+="\nApproved scene direction: "+sceneDirection;if(set.purpose==="ugc")prompt=referencePrompt(set.product,prompt)}
+  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose);if(sceneDirection)prompt+="\nApproved scene direction: "+sceneDirection;if(set.purpose==="ugc"||finalPlan.some(e=>e.role==="preview"))prompt=referenceInstructions(finalPlan,set.purpose,set.product,s.model.mode==="first_frame")+prompt}
   catch{
     await reserve(req.shop,async c=>{
       const updated=await c.query("update creatorvex.jobs set status='failed',error='Prompt generation failed; credits returned',updated_at=now() where id=$1 and shop=$2 and status='submitting'",[job.id,req.shop]);
@@ -306,7 +313,7 @@ app.post("/api/jobs",async(req,res)=>{
   const prepared=await db.query("update creatorvex.jobs set prompt=$1,updated_at=now() where id=$2 and shop=$3 and status='submitting'",[prompt,job.id,req.shop]);
   if(!prepared.rowCount)throw fail(409,"Generation state changed. Contact support before retrying.");
   try{
-    const r=await submitVideo(set.product,prompt,s,set.purpose);
+    const r=await submitVideo(set.product,prompt,s,set.purpose,finalPlan.map(e=>e.url));
     if(typeof r.request_id!=="string"||!r.request_id)throw Error("Missing request ID");
     const state=normalizeStatus(r)||{status:"queued",video_url:null,error:null};
     const {rows:[row]}=await db.query("update creatorvex.jobs set provider_id=$1,status=$2,video_url=$3,error=$4,updated_at=now() where id=$5 and shop=$6 returning "+publicJob,[r.request_id,state.status,state.video_url,state.error,job.id,req.shop]);

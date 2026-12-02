@@ -38,8 +38,8 @@ export async function makePrompt(product,concept,s=settings(),purpose="advertisi
   return r.prompt;
 }
 function hfHeaders() {return {Authorization:"Key "+process.env.HF_KEY,"Content-Type":"application/json"}}
-export async function submitVideo(product,prompt,s=settings(),purpose="advertising"){
-  return jsonRequest("https://api.higgsfield.ai/"+s.model.path,{method:"POST",headers:hfHeaders(),body:JSON.stringify(videoInput(product,prompt,s,purpose))});
+export async function submitVideo(product,prompt,s=settings(),purpose="advertising",finalReferences){
+  return jsonRequest("https://api.higgsfield.ai/"+s.model.path,{method:"POST",headers:hfHeaders(),body:JSON.stringify(videoInput(product,prompt,s,purpose,finalReferences))});
 }
 export async function getVideo(id){
   if(typeof id!=="string"||!id||id.length>200)throw new Error("Invalid provider ID");

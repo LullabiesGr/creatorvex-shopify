@@ -36,11 +36,12 @@ export function settings(input={}){
  const rate=creditsPerSecond(m.id,resolution);
  return {model:m,duration,ratio,resolution,audio,creditsPerSecond:rate,credits:rate*duration,units:m.weight*duration/5};
 }
-export function videoInput(product,prompt,s,purpose){
+export function videoInput(product,prompt,s,purpose,finalReferences){
  const base={prompt,duration:s.duration,resolution:s.resolution};
- if(s.model.mode==="first_frame")return {...base,image_url:product.images[0]};
+ if(finalReferences!==undefined&&(!Array.isArray(finalReferences)||!finalReferences.length||finalReferences.length>(purpose==="ugc"?4:s.model.mode==="first_frame"?1:3)||finalReferences.some(u=>typeof u!=="string"||!u.startsWith("https://"))))throw Error("Invalid final references.");
+ if(s.model.mode==="first_frame")return {...base,image_url:finalReferences?finalReferences[0]:product.images[0]};
  const refs=product.images.slice(0,3);if(purpose==="ugc"){if(!product.creator?.image_url||!["wan-prime","seedance25"].includes(s.model.id)||s.audio!==true||!refs.length)throw Error("UGC requires confirmed creator and product references.");refs.push(product.creator.image_url)}
- const body={...base,image_urls:refs,aspect_ratio:s.ratio};
+ const body={...base,image_urls:finalReferences||refs,aspect_ratio:s.ratio};
  if(s.model.audio)body.generate_audio=s.audio??(purpose!=="showcase");
  if(s.model.id==="seedance25")body.output_format="mp4";
  if(s.model.id==="wan-prime")body.enable_thinking=false;
