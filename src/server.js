@@ -251,7 +251,7 @@ app.post("/api/concepts",async(req,res)=>{
   if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
   const {product:p}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
   if(!p)throw fail(404,"Product not found.");
-  const product=cleanProduct(p);if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");
+  const product=cleanProduct(p);if(purpose==="ugc"){const c=req.body?.creator; if(!c||!["woman","man"].includes(c.persona)||!["English","Greek","Spanish","French","German","Italian"].includes(c.language)||!["home","studio","outdoors"].includes(c.environment))throw fail(400,"Invalid creator settings.");product.creator={persona:c.persona,language:c.language,environment:c.environment};}if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");
   const setId=await reserve(req.shop,async c=>{
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.concept_sets where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_CONCEPT_LIMIT",20))throw fail(429,"Daily concept limit reached.");
@@ -259,7 +259,7 @@ app.post("/api/concepts",async(req,res)=>{
     if(total.n>=limit("GLOBAL_DAILY_CONCEPT_LIMIT",200))throw fail(429,"Studio daily capacity reached. Try again later.");
     const {rows:[row]}=await c.query("insert into creatorvex.concept_sets(shop,product,purpose) values($1,$2,$3) returning id",[req.shop,JSON.stringify(product),purpose]);return row.id
   });
-  const concepts=customPrompt===undefined?await makeConcepts(product,purpose):[{title:"Custom prompt",style:"Custom",hook:"",storyboard:customPrompt.trim(),visual_direction:"",cta:"",customPrompt:customPrompt.trim()}];
+  const concepts=customPrompt===undefined?await makeConcepts(product,purpose,product.creator):[{title:"Custom prompt",style:"Custom",hook:"",storyboard:customPrompt.trim(),visual_direction:"",cta:"",customPrompt:customPrompt.trim()}];
   await db.query("update creatorvex.concept_sets set concepts=$1 where id=$2 and shop=$3",[JSON.stringify(concepts),setId,req.shop]);
   res.json({id:setId,product,concepts,purpose});
 });
@@ -281,6 +281,9 @@ app.post("/api/jobs",async(req,res)=>{
     if(balance<generationCredits(s.credits))throw fail(402,"Not enough credits. This video needs "+s.credits+" credits.");
     const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
+    const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);
+    if(!refs.length||JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw fail(400,"Confirm the exact product reference photos before generating.");
+    if(set.purpose==="ugc"&&(s.model.mode!=="reference"||!s.model.audio||s.audio!==true))throw fail(400,"UGC requires an audio-capable reference video model.");
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_VIDEO_LIMIT",3))throw fail(429,"Daily video limit reached.");
     const {rows:[total]}=await c.query("select count(*)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
