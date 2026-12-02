@@ -4,6 +4,13 @@ import {ensureAccount,debitCredits,refundBeforeSubmission} from "./credits.js";
 import {lookup} from "node:dns/promises";
 export const SOUL_MODEL="higgsfield-ai/soul/v2/standard";
 export const CREATOR_COST=1;
+export const FREE_CREATOR_LIMIT=2;
+export function creatorQuota(rows,plan){
+ const used=rows.filter(r=>!r.is_default&&["submitting","queued","in_progress","completed"].includes(r.status)).length;
+ const limit=plan?.pro===true?null:FREE_CREATOR_LIMIT;
+ return {used,limit,pro:plan?.pro===true,available:plan?.available!==false,canCreate:limit===null||used<limit};
+}
+export function assertCreatorQuota(rows,plan){const quota=creatorQuota(rows,plan);if(!quota.canCreate){if(!quota.available)throw fail(503,"Shopify billing verification unavailable. Try again later.");throw fail(403,"Free includes 2 personal creators. Delete one or upgrade to CreatorVex Pro for unlimited creators.");}return quota;}
 export const UGC_MODELS=Object.freeze({"wan-prime":4,"seedance25":4});
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=(statusCode,message)=>Object.assign(new Error(message),{statusCode});
@@ -84,7 +91,8 @@ async function downloadImage(url){
  const bytes=Buffer.concat(chunks,size),mime=imageType(bytes);if(!mime)throw Error("Invalid image");
  return {bytes,mime};
 }
-export function installCreators(app,{db,reserve,shopProfile}){
+export function installCreators(app,{db,reserve,shopProfile,currentPlan}){
+ async function creatorPlan(req){try{return await currentPlan(req)}catch{return {pro:false,available:false}}}
  const secret=()=>process.env.SHOPIFY_API_SECRET.trim();
  async function refund(row,status,error){
   return reserve(row.shop,async c=>{
@@ -122,20 +130,22 @@ export function installCreators(app,{db,reserve,shopProfile}){
  app.get("/api/creators",async(req,res)=>{
   // Auth middleware has established req.shop from a signed Shopify token.
   const {rows}=await db.query("select "+fields+" from creatorvex.ai_creators where deleted_at is null and (shop=$1 or (is_default and shop is null and status='completed')) order by is_default desc,created_at desc",[req.shop]);
-  res.json({creators:rows.map(view)});
+  const plan=await creatorPlan(req);
+  res.json({creators:rows.map(view),quota:creatorQuota(rows,plan)});
  });
  app.post("/api/creators",async(req,res)=>{
   const input=creatorInput(req.body),key=req.body?.idempotencyKey;
   if(typeof key!=="string"||!uuid.test(key)||req.body.expectedCredits!==CREATOR_COST)throw fail(400,"Invalid creator request.");
   const profile=await shopProfile(req);
+  const plan=await creatorPlan(req);
   const result=await reserve(req.shop,async c=>{
    await ensureAccount(c,req.shop,profile);
    const {rows:[old]}=await c.query("select "+fields+",deleted_at from creatorvex.ai_creators where shop=$1 and idempotency_key=$2",[req.shop,key]);
    if(old?.deleted_at)throw fail(409,"This generation was deleted; the same request cannot be reused.");if(old)return {row:old,existing:true};
    const {rows:[n]}=await c.query("select count(*) filter(where shop=$1)::int as own,count(*)::int as total from creatorvex.ai_creators where not is_default and created_at>now()-interval '24 hours'",[req.shop]);
    if(n.own>=10||n.total>=100)throw fail(429,"Daily creator generation limit reached.");
-   const {rows:[count]}=await c.query("select count(*)::int as n from creatorvex.ai_creators where shop=$1 and deleted_at is null",[req.shop]);
-   if(count.n>=150)throw fail(429,"Creator library limit reached. Delete an unused creator.");
+   const {rows:personal}=await c.query("select status,is_default from creatorvex.ai_creators where shop=$1 and not is_default and deleted_at is null and status in ('submitting','queued','in_progress','completed')",[req.shop]);
+   assertCreatorQuota(personal,plan);
    const {rows:[row]}=await c.query("insert into creatorvex.ai_creators(shop,name,prompt,gender,age,idempotency_key,credits_charged) values($1,$2,$3,$4,$5,$6,1) returning "+fields,[req.shop,input.name,input.prompt,input.gender,input.age,key]);
    await debitCredits(c,req.shop,row.id,CREATOR_COST);return {row,existing:false};
   });

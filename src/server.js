@@ -268,7 +268,7 @@ app.get("/api/account",async(req,res)=>{
  const {rows:[a]}=await db.query("select credits from creatorvex.shop_accounts where shop=$1",[req.shop]);
  res.json({credits:a.credits,creditValueCents:CREDIT_VALUE_CENTS});
 });
-installCreators(app,{db,reserve,shopProfile});
+installCreators(app,{db,reserve,shopProfile,currentPlan});
 installPreviews(app,{db,reserve,shopProfile});
 installAnalytics(app,{db,currentPlan});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));

@@ -357,7 +357,9 @@ function avatarCard(c,onSelect,refresh){
  if(!c.is_default){const del=button("Delete",async()=>{if(!confirm("Delete this personal AI creator?"))return;del.disabled=true;try{await api("creators/"+c.id+"/delete",{});await refresh()}catch(e){notice(e.message,true);del.disabled=false}},"secondary");del.setAttribute("tone","critical");del.disabled=active.has(c.status);actions.append(del)}
  card.append(actions);return card
 }
-async function renderCreatorLibrary(root,onSelect){
+async function creatorQuotaText(q){return !q?"Checking creator limit…":q.pro?`${q.used} personal creators · Unlimited with Pro`:`${q.used} / ${q.limit} personal creators used · Free plan`}
+function creatorLimitNotice(q){const box=node("div",null,"tile");box.append(node("strong",creatorQuotaText(q)),node("p",q.available===false?"Shopify billing verification is unavailable. Try again later.":"Upgrade to CreatorVex Pro for unlimited personal creators, or delete an unused personal creator."),button("View plans",openPlans,"secondary"));return box}
+function renderCreatorLibrary(root,onSelect){
  clearTimeout(root.creatorTimer);
  let revision=(root.creatorRevision||0)+1;root.creatorRevision=revision;
  if(!root.children.length)root.replaceChildren(loading("Loading AI creators…"));
@@ -372,7 +374,7 @@ async function renderCreatorLibrary(root,onSelect){
    const updated=new Map(checked.filter(x=>x.status==="fulfilled").map(x=>[x.value.id,x.value]));
    const creators=r.creators.map(c=>updated.get(c.id)||c);
    const sections=[["Free Creators",true,"Free creators will appear here when the library is populated."],["My Creators",false,"You have no personal creators yet. Create one for 1 credit."]];
-   root.replaceChildren(...sections.map(([title,isDefault,empty])=>{
+   root.replaceChildren(node("p",creatorQuotaText(r.quota)),...(!r.quota?.canCreate?[creatorLimitNotice(r.quota||{used:0,limit:2,available:false})]:[]),...sections.map(([title,isDefault,empty])=>{
     const sec=node("s-section");sec.setAttribute("heading",title);
     const grid=node("div",null,"creator-grid");for(const c of creators.filter(c=>c.is_default===isDefault))grid.append(avatarCard(c,onSelect,refresh));
     if(!grid.children.length)grid.append(node("s-paragraph",empty));sec.append(grid);return sec
@@ -397,7 +399,9 @@ function presetCreatorField(label,choices,{max=100,defaultValue=AUTO,age=false}=
  wrap.append(select,customWrap);
  return {wrap,select,custom,get choice(){return select.value},get customValue(){return custom.value}};
 }
-function createCreatorForm(root,onReady){
+async function createCreatorForm(root,onReady){
+ root.replaceChildren(loading("Checking creator allowance…"));
+ try{const r=await api("creators");if(!root.isConnected)return;if(r.quota&&!r.quota.canCreate){root.replaceChildren(creatorLimitNotice(r.quota));return}}catch(e){if(root.isConnected)root.replaceChildren(node("s-banner",e.message),button("Retry",()=>createCreatorForm(root,onReady),"secondary"));return}
  const form=node("s-section");form.setAttribute("heading","Create AI Creator");
  const name=creatorField("s-text-field","Creator name");name.setAttribute("max-length","80");
  const gender=creatorSelect("Gender",["woman","man","non-binary"]);
