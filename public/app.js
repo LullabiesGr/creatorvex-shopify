@@ -52,7 +52,7 @@ function modeExample(kind){
  const base="/static/mode-examples/"+({advertising:"ads",showcase:"showcase",ugc:"ugc"}[kind]);
  const root=node("div",null,"mode-example");root.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:12px 0;align-items:start";root.hidden=true;root.style.display="none";
  const makeColumn=(label,media)=>{const col=node("div");col.style.cssText="min-width:0;display:grid;gap:6px";col.append(node("small",label),media);return col};
- const img=node("img");img.alt="Example reference image";img.loading="lazy";img.style.cssText="width:100%;aspect-ratio:2/3;object-fit:contain;background:#f4f4f4;border-radius:8px;display:block";
+ const img=node("img");img.alt="Example reference image";img.loading="eager";img.style.cssText="width:100%;aspect-ratio:2/3;object-fit:contain;background:#f4f4f4;border-radius:8px;display:block";
  const video=node("video");video.controls=true;video.playsInline=true;video.preload="none";video.poster=base+"-input.webp";video.style.cssText=img.style.cssText;video.setAttribute("aria-label","Example generated video");
  const failed=()=>{root.hidden=true;root.style.display="none"};
  img.addEventListener("load",()=>{root.hidden=false;root.style.display="grid"},{once:true});
