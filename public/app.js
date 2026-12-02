@@ -103,7 +103,25 @@ function videoCard(job){
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
- if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Sync product showcase":"Add to product page",()=>publish(job,b,info));b.disabled=["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b);card.append(button("Manage video showcase",()=>openShowcase(job,card),"secondary"))}
+ if(job.status==="completed"&&job.video_url){
+ const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");
+ const actions=node("div");actions.style.cssText="display:flex;flex-wrap:wrap;gap:8px";
+ const gallery=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,gallery,info));
+ gallery.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);
+ const showcase=button("Add to Showcase",()=>openShowcase(job,card),"secondary");
+ actions.append(gallery,showcase);card.append(info,actions);
+ const preview=node("div");preview.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px";
+ for(const mode of ["gallery","showcase"]){
+ const tile=node("div");tile.style.cssText="border:1px solid #ddd;border-radius:8px;padding:8px;font-size:11px";
+ const label=node("strong",mode==="gallery"?"Product gallery":"Video Showcase");
+ const mock=node("div");mock.style.cssText="display:grid;gap:4px;margin:6px 0";
+ const image=node("div","Product image");image.style.cssText="background:#eee;padding:12px 4px;text-align:center;border-radius:4px";
+ const video=node("div","Video");video.style.cssText="background:#dcece3;border:1px solid #008060;padding:6px;text-align:center;border-radius:4px";
+ const buy=node("div","Buy buttons");buy.style.cssText="background:#333;color:white;padding:5px;text-align:center;border-radius:4px";
+ mock.append(image);if(mode==="gallery")mock.append(video);mock.append(buy);if(mode==="showcase")mock.append(video);
+ tile.append(label,mock,node("small",mode==="gallery"?"In product media":"Example: below buy buttons"));preview.append(tile);
+ }card.append(preview);
+ }
  return card
 }
 async function openShowcase(job,card){
@@ -137,13 +155,13 @@ async function openShowcase(job,card){
    try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.hidden=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" video(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
   },"secondary");remove.disabled=!state.added;
   const setup=node("section",null,"cvx-showcase-setup");
-  const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=newAppsSection";link.target="_blank";link.rel="noopener noreferrer";
+  const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=mainSection";link.target="_blank";link.rel="noopener noreferrer";
   setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Publish your video below."));
   panel.replaceChildren(node("h3","Video Showcase"),setup,help,info,add,remove);
  }catch(e){panel.replaceChildren(node("p",e.message))}
 }
 async function publish(job,b,info){
- if(!confirm("Publish this video to the product page and, on Pro, the Video Showcase? Existing media will remain unchanged."))return;
+ if(!confirm("Add this video to the product gallery? Existing media will remain unchanged."))return;
  b.disabled=true;const current=epoch;
  try{
   for(let i=0;i<30&&current===epoch;i++){
@@ -152,17 +170,7 @@ async function publish(job,b,info){
    if(current!==epoch)return;
    if(r.status==="published"){
      job.publish_status="published";
-     info.textContent="Video added to product gallery. Checking Showcase…";
-     try{
-      const billing=await api("billing");
-      if(billing.pro){
-       const settings=await api("showcase-settings");
-       const result=await api("jobs/"+job.id+"/publish",{destination:"showcase",layout:settings.layout||"carousel"});
-       if(result.status!=="showcase_published")throw Error(result.error||"Showcase status: "+result.status);
-       info.textContent="Published to product gallery and Video Showcase.";
-      }else info.textContent="Published to product gallery. Video Showcase requires Pro.";
-      b.textContent="Published";b.disabled=true;
-     }catch(e){info.textContent="Gallery published. Showcase: "+e.message;b.textContent="Retry showcase";b.disabled=false}
+     info.textContent="Video added to product gallery.";b.textContent="Added to product page";b.disabled=true;
      return
    }
    if(r.status!=="processing"){info.textContent=r.error||"Status: "+r.status;b.disabled=["unknown","uploading","linking"].includes(r.status);return}
