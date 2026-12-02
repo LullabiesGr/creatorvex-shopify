@@ -15,7 +15,7 @@ export const MODELS=[
  {id:"wan-prime",name:"Wan 3.0 Prime",tier:"Economy",description:"Affordable reference-guided product motion",path:"alibaba/wan-3.0-prime/reference-to-video",durations:range(2,30),ratios:["9:16","1:1","16:9","4:3","3:4","adaptive"],resolutions:["480p","720p","1080p"],resolution:"480p",audio:true,weight:1,mode:"reference"},
  {id:"kling-turbo",name:"Kling 3.0 Turbo",tier:"Standard",description:"Animate the original product photo; inherits source framing",path:"kling-video/v3.0-turbo/image-to-video",durations:range(3,15),ratios:["source"],resolutions:["720p","1080p"],resolution:"720p",audio:false,weight:2,mode:"first_frame"},
  {id:"kling4",name:"Kling 4.0",tier:"Advanced",description:"Complex multi-reference creative scenes",path:"kling-video/v4.0/reference-to-video",durations:range(3,30),ratios:["9:16","16:9","1:1","21:9","adaptive"],resolutions:["720p","1080p"],resolution:"720p",audio:false,weight:3,mode:"reference"},
- {id:"seedance25",name:"Seedance 2.5",tier:"Premium",description:"Cinematic reference-guided video with sound",path:"bytedance/seedance-2.5/reference-to-video",durations:range(4,30),ratios:["9:16","1:1","16:9","4:3","3:4","21:9"],resolutions:["480p","720p","1080p"],resolution:"720p",audio:true,weight:4,mode:"reference"}
+ {id:"seedance25",name:"Seedance 2.5",recommended:true,tier:"Premium",description:"Cinematic reference-guided video with sound",path:"bytedance/seedance-2.5/reference-to-video",durations:range(4,30),ratios:["9:16","1:1","16:9","4:3","3:4","21:9"],resolutions:["480p","720p","1080p"],resolution:"720p",audio:true,weight:4,mode:"reference"}
 ];
 export const PURPOSES=["advertising","showcase","ugc"];
 export function creditsPerSecond(modelId,resolution){

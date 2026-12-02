@@ -103,7 +103,7 @@ async function chooseSettings(i){
   summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+rate+" credits/s · "+cost+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<cost?" · Not enough credits":" · "+(creditBalance-cost)+" credits left after generation");
   generateButton.disabled=previewBusy||!planValid||!confirmRefs.checked||!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
  }
- for(const m of models){const b=button(m.name,()=>{model=m;resolution=m.resolution;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
+ for(const m of models){const b=button(m.name,()=>{model=m;resolution=m.resolution;refresh()},"model-option secondary");b.dataset.model=m.id;if(m.recommended){b.append(node("span","Recommended","model-recommended-badge"));}b.append(node("small",m.tier+" — "+m.description));list.append(b)}
  const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);const resl=node("label","Resolution");resl.append(resolutionSelect);const al=node("label","Generate audio");al.append(audioSelect);
  durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};resolutionSelect.onchange=()=>{resolution=resolutionSelect.value;refresh()};audioSelect.onchange=()=>{audio=audioSelect.value==="true";refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";

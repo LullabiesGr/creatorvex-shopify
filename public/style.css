@@ -15,3 +15,5 @@
 .final-reference-grid{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.final-reference-card{width:136px;display:grid;gap:4px;align-content:start}.final-reference-card img{width:136px;height:136px;object-fit:contain;background:#f5f5f5;border:1px solid #ddd;border-radius:8px}.final-reference-card small{font-size:12px}.scene-preview-result label{display:grid;gap:5px;max-width:480px}.preview-warning{color:#805b00;font-size:13px}
 
 .product-reference-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.reference-excluded img{opacity:.42}.reference-excluded small{text-decoration:line-through}.preview-saved{color:#17643a;font-size:13px}.saved-preview-card img{height:auto;max-height:300px;aspect-ratio:3/4;object-fit:contain}.saved-preview-card .creator-actions{align-items:center}#morePreviews{margin-top:12px}
+
+.model-recommended-badge{display:inline-block;margin-inline-start:8px;padding:2px 7px;border-radius:999px;background:#d9f5df;color:#174e2d;font-size:10px;font-weight:700;line-height:1.55;white-space:nowrap;vertical-align:middle;border:1px solid #a6dcb4}.model-option .model-recommended-badge{box-sizing:border-box}
