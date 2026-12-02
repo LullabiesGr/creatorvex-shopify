@@ -366,7 +366,7 @@ function createCreatorForm(root,onReady){
 }
 function openCreators(){
  ++epoch;document.querySelector(".hero").hidden=true;$("studio").hidden=true;$("history").hidden=true;$("creatorsPage").hidden=false;
- const select=c=>{try{sessionStorage.setItem("creatorvex:selectedCreator",c.id)}catch{}const q=new URLSearchParams(location.search);q.delete("page");location.assign("/"+(q.size?"?"+q:""))};
+ const select=c=>{try{sessionStorage.setItem("creatorvex:selectedCreator",c.id)}catch{}const q=new URLSearchParams(location.search);q.delete("page");location.assign("/studio"+(q.size?"?"+q:""))};
  const refresh=()=>renderCreatorLibrary($("creatorLibrary"),select);
  $("newCreator").onclick=()=>createCreatorForm($("creatorForm"),async()=>refresh());
  refresh();

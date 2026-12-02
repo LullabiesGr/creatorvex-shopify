@@ -1,4 +1,5 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
+import {normalizeStore,installDestination,isEmbeddedEntry} from "./landing.js";
 import {installPreviews,resolvePreviewReference} from "./previews.js";
 import {referencePlan,referenceInstructions,confirmPlan} from "../public/reference-plan.js";
 import {installAnalytics} from "./analytics.js";
@@ -43,7 +44,17 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
 });
 app.use(express.json({limit:"32kb"}));
 app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
-app.get(["/","/creators","/creations","/settings","/billing","/analytics"],async(req,res)=>{
+app.get(["/","/welcome"],async(req,res,next)=>{
+  if(req.path==="/"&&isEmbeddedEntry(req.query))return next();
+  res.set("Content-Security-Policy","default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; form-action 'self' https://admin.shopify.com; base-uri 'none'; frame-ancestors 'none'");
+  res.type("html").send(await readFile(new URL("../public/landing.html",import.meta.url),"utf8"));
+});
+app.get("/auth/login",(req,res)=>{
+  const store=normalizeStore(req.query.shop);
+  if(!store)return res.redirect(303,"/?error=invalid-shop#connect");
+  res.redirect(303,installDestination(store,process.env.SHOPIFY_API_KEY.trim()));
+});
+app.get(["/","/studio","/creators","/creations","/settings","/billing","/analytics"],async(req,res)=>{
   const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
