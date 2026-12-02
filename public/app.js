@@ -48,51 +48,55 @@ function show(section){for(const id of ["productsSection","conceptSection","vide
 function choosePurpose(p){
  ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
  const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
- $("concepts").replaceChildren(make("Advertising Video","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
+ $("concepts").replaceChildren(make("Cinematic Ads","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
+ const ugc=node("article",null,"tile");function creatorSelect(label,values){const el=node("s-select");el.setAttribute("label",label);for(const v of values){const o=node("s-option",v);o.value=v;el.append(o)}el.value=values[0];return el}const persona=creatorSelect("AI creator",["woman","man"]),language=creatorSelect("Spoken language",["English","Greek","Spanish","French","German","Italian"]),environment=creatorSelect("Environment",["home","studio","outdoors"]);ugc.append(node("h3","UGC Creator"),node("p","A fictional AI presenter introduces your product."),persona,language,environment,button("Create UGC concepts",()=>{purpose="ugc";concepts(p,undefined,{persona:persona.value,language:language.value,environment:environment.value})}));$("concepts").append(ugc);
  const custom=node("article",null,"tile");const field=node("s-text-area");field.setAttribute("label","Your video prompt");field.setAttribute("max-length","2000");field.setAttribute("placeholder","Describe the scene, camera movement, lighting and product action…");const mode=node("s-select");mode.setAttribute("label","Video purpose");for(const [v,t] of [["advertising","Advertising video"],["showcase","Product showcase"]]){const o=node("s-option",t);o.value=v;mode.append(o)}mode.value="advertising";custom.append(node("h3","Write your own prompt"),node("p","Use your own instructions instead of AI-generated concepts. Your product photos remain the reference."),mode,field,button("Continue with custom prompt",()=>{const value=String(field.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}purpose=mode.value||"advertising";concepts(p,value)}));$("concepts").append(custom);
 }
-async function concepts(p,customPrompt){
+async function concepts(p,customPrompt,creator){
  const current=++epoch;chosen=p;selection=null;jobKey=null;notice();show("conceptSection");$("chosen").textContent=p.title;$("concepts").replaceChildren(loading("Your AI creative director is developing four concepts…"));
  try{
-  const r=await api("concepts",{productId:p.id,purpose,...(customPrompt?{customPrompt}:{})});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
+  const r=await api("concepts",{productId:p.id,purpose,...(customPrompt?{customPrompt}:{}),...(creator?{creator}:{})});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
   if(customPrompt){await chooseSettings(0);return}
   r.concepts.forEach((c,i)=>{
     const card=node("article",null,"tile");card.append(node("span",c.style,"pill"),node("h3",c.title),node("strong",c.hook),node("p",c.storyboard),node("small",c.visual_direction),node("p","CTA: "+c.cta),button("Choose concept",()=>chooseSettings(i)));$("concepts").append(card)
   })
- }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>concepts(p,customPrompt),"secondary"))}}
+ }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>concepts(p,customPrompt,creator),"secondary"))}}
 }
 async function chooseSettings(i){
  if(!selection)return;
  const current=++epoch;
  $("concepts").replaceChildren(loading("Loading video models…"));
- try{models=(await api("models")).models;if(current!==epoch)return;
+ try{models=(await api("models")).models;if(purpose==="ugc")models=models.filter(m=>m.mode==="reference"&&m.audio);if(current!==epoch)return;
  await refreshCredits();if(current!==epoch)return;
  let model=models[0],duration=5,ratio=model.ratios[0],resolution=model.resolution,audio=purpose!=="showcase";
  const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
  const durationSelect=node("s-select"),ratioSelect=node("s-select"),resolutionSelect=node("s-select"),audioSelect=node("s-select"),summary=node("p",null,"estimate");
- const generateButton=button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio,resolution,...(model.audio?{generateAudio:audio}:{}),expectedCredits:model.creditRates[resolution]*duration}));
+ const refsPanel=node("div");const confirmRefs=node("s-checkbox");confirmRefs.setAttribute("label","I confirm these product reference photos");const referenceUrls=()=>selection.product.images.slice(0,model.mode==="first_frame"?1:3);const generateButton=button("Generate video",()=>generate(i,{confirmedImages:referenceUrls(),modelId:model.id,duration,aspectRatio:ratio,resolution,...(model.audio?{generateAudio:audio}:{}),expectedCredits:model.creditRates[resolution]*duration}));
  function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("s-option",label(v));o.value=String(v);return o}));select.value=String(value)}
  function refresh(){
+  confirmRefs.checked=false;const photos=node("div");photos.style.cssText="display:flex;gap:8px;flex-wrap:wrap";for(const url of referenceUrls()){const img=node("img");img.src=url;img.alt="Product reference";img.style.cssText="width:100px;height:100px;object-fit:contain";photos.append(img)}refsPanel.replaceChildren(node("h3","Confirm product reference"),node("p","These exact product photos will be sent to the video model."),photos,confirmRefs);
   for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
   if(!model.durations.includes(duration))duration=model.durations[0];
   if(!model.resolutions.includes(resolution))resolution=model.resolution;
   if(!model.ratios.includes(ratio))ratio=purpose==="showcase"&&model.ratios.includes("1:1")?"1:1":model.ratios[0];
   options(durationSelect,model.durations,duration,v=>v+" seconds");options(ratioSelect,model.ratios,ratio,v=>v==="source"?"Original image framing":v);
-  options(resolutionSelect,model.resolutions,resolution,v=>v);options(audioSelect,["true","false"],String(audio),v=>v==="true"?"On":"Off");al.hidden=!model.audio;rl.hidden=model.ratios.length===1;
+  options(resolutionSelect,model.resolutions,resolution,v=>v);options(audioSelect,["true","false"],String(audio),v=>v==="true"?"On":"Off");al.hidden=!model.audio||purpose==="ugc";rl.hidden=model.ratios.length===1;
   const rate=model.creditRates[resolution],cost=duration*rate;
   summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+rate+" credits/s · "+cost+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<cost?" · Not enough credits":" · "+(creditBalance-cost)+" credits left after generation");
-  generateButton.disabled=!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
+  generateButton.disabled=!confirmRefs.checked||!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
  }
  for(const m of models){const b=button(m.name,()=>{model=m;resolution=m.resolution;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
  const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);const resl=node("label","Resolution");resl.append(resolutionSelect);const al=node("label","Generate audio");al.append(audioSelect);
  durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};resolutionSelect.onchange=()=>{resolution=resolutionSelect.value;refresh()};audioSelect.onchange=()=>{audio=audioSelect.value==="true";refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
+ confirmRefs.addEventListener("change",()=>{const cost=model.creditRates[resolution]*duration;generateButton.disabled=!confirmRefs.checked||creditBalance===null||creditBalance<cost});
  const config=node("div",null,"settings-row");config.append(dl,rl,resl,al);
- panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,summary,generateButton,button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
+ panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,refsPanel,summary,generateButton,button("Back to concepts",()=>choosePurpose(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
 }
 async function generate(i,config){
  if(!selection)return;
+ if(!config.confirmedImages?.length)return;
  if(creditBalance===null||creditBalance<config.expectedCredits){notice("Not enough credits or balance unavailable.",true);return}
  if(!confirm("Generate this "+config.duration+"-second AI video for "+config.expectedCredits+" credits?"))return;
  const current=++epoch;const id=selection.id;jobKey=crypto.randomUUID();show("videoSection");notice();
