@@ -1,4 +1,4 @@
-import {referencePlan,referenceLabel} from "./reference-plan.js";
+import {referencePlan,referenceLabel,originalReferences,referenceCapacity,previewSelection} from "./reference-plan.js";
 import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
 const $=id=>document.getElementById(id);
@@ -74,16 +74,24 @@ async function chooseSettings(i){
  let model=models[0],duration=5,ratio=model.ratios[0],resolution=model.resolution,audio=purpose!=="showcase";
  const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
  const durationSelect=node("s-select"),ratioSelect=node("s-select"),resolutionSelect=node("s-select"),audioSelect=node("s-select"),summary=node("p",null,"estimate");
- const refsPanel=node("div");const previewArea=node("div");let selectedPreview=null,previewBusy=false;
+ const refsPanel=node("div");const previewArea=node("div");let selectedPreview=null,previewBusy=false,removedProductIndices=[],planValid=true;
  const confirmRefs=node("s-checkbox");confirmRefs.setAttribute("label","I confirm these are the exact references that will be sent");
- const currentPlan=()=>referencePlan(selection.product,model,purpose,selectedPreview?.usage||"none",selectedPreview?.index,selectedPreview?.url);
- const generateButton=button("Generate video",()=>{try{const plan=currentPlan();if(!confirmRefs.checked)return;generate(i,{confirmedFinalReferences:plan.map(e=>e.url),referencesConfirmed:true,modelId:model.id,duration,aspectRatio:ratio,resolution,...(model.audio?{generateAudio:audio}:{}),expectedCredits:model.creditRates[resolution]*duration,...(selectedPreview?{previewId:selectedPreview.id,previewUsage:selectedPreview.usage,previewReferenceUrl:selectedPreview.url,replaceProductIndex:selectedPreview.index}:{})})}catch(e){notice(e.message,true)}});
+ const chosenUsage=()=>previewSelection(selection.product,model,purpose,removedProductIndices,selectedPreview);
+ const currentPlan=()=>{const u=chosenUsage();return referencePlan(selection.product,model,purpose,u.usage,u.index,selectedPreview?.url,removedProductIndices)};
+ const generateButton=button("Generate video",()=>{try{const plan=currentPlan(),u=chosenUsage();if(!confirmRefs.checked||!planValid||previewBusy)return;generate(i,{confirmedFinalReferences:plan.map(e=>e.url),referencesConfirmed:true,removedProductIndices,modelId:model.id,duration,aspectRatio:ratio,resolution,...(model.audio?{generateAudio:audio}:{}),expectedCredits:model.creditRates[resolution]*duration,...(selectedPreview?{previewId:selectedPreview.id,previewUsage:u.usage,previewReferenceUrl:selectedPreview.url,replaceProductIndex:u.index}:{})})}catch(e){notice(e.message,true)}});
  function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("s-option",label(v));o.value=String(v);return o}));select.value=String(value)}
  function refresh(){
   confirmRefs.checked=false;const photos=node("div",null,"final-reference-grid");
-  let plan;try{plan=currentPlan()}catch{selectedPreview=null;plan=currentPlan();previewArea.dispatchEvent(new Event("reference-reset"))}
+  if(selectedPreview?.usage==="image"){
+   const original=originalReferences(selection.product,model,purpose,removedProductIndices),targets=original.map(e=>e.role==="creator"?"creator":String(e.index));
+   if(original.length<referenceCapacity(model)||!targets.includes(selectedPreview.target))selectedPreview={...selectedPreview,target:""};
+  }
+  let plan,error="";try{plan=currentPlan();planValid=true}catch(e){plan=originalReferences(selection.product,model,purpose,removedProductIndices);planValid=false;error=e.message}
+  const productsPanel=node("div",null,"product-reference-controls");
+  const source=selection.product.images.slice(0,model.mode==="first_frame"?1:3);
+  source.forEach((url,index)=>{const item=node("div",null,"final-reference-card");const img=node("img");img.src=url;img.alt="Product image "+(index+1);const excluded=removedProductIndices.includes(index);if(excluded)item.classList.add("reference-excluded");const toggle=button(excluded?"Restore":"Remove",()=>{removedProductIndices=excluded?removedProductIndices.filter(i=>i!==index):[...removedProductIndices,index];refresh()},"secondary");item.append(img,node("small","Product image "+(index+1)+(excluded?" · Removed":"")),toggle);productsPanel.append(item)});
   plan.forEach((entry,index)=>{const card=node("div",null,"final-reference-card");const img=node("img");img.src=entry.url;img.alt=referenceLabel(entry);card.append(img,node("strong","Reference "+(index+1)),node("small",referenceLabel(entry)));photos.append(card)});
-  refsPanel.replaceChildren(node("h3","Final reference images"),node("p","These exact images, in this order, will be sent to the video model."),photos,confirmRefs);
+  confirmRefs.disabled=!planValid;refsPanel.replaceChildren(node("h3","Product reference images"),node("p","Remove or restore individual product photos. Original Shopify images are not deleted."),productsPanel,node("h3","Final reference images · "+plan.length+"/"+referenceCapacity(model)),node("p",planValid?"These exact images, in this order, will be sent to the video model.":error),photos,confirmRefs);
   previewArea.dispatchEvent(new Event("model-change"));
   for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
   if(!model.durations.includes(duration))duration=model.durations[0];
@@ -93,15 +101,15 @@ async function chooseSettings(i){
   options(resolutionSelect,model.resolutions,resolution,v=>v);options(audioSelect,["true","false"],String(audio),v=>v==="true"?"On":"Off");al.hidden=!model.audio||purpose==="ugc";rl.hidden=model.ratios.length===1;
   const rate=model.creditRates[resolution],cost=duration*rate;
   summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+rate+" credits/s · "+cost+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<cost?" · Not enough credits":" · "+(creditBalance-cost)+" credits left after generation");
-  generateButton.disabled=previewBusy||!confirmRefs.checked||!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
+  generateButton.disabled=previewBusy||!planValid||!confirmRefs.checked||!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
  }
  for(const m of models){const b=button(m.name,()=>{model=m;resolution=m.resolution;refresh()},"model-option secondary");b.dataset.model=m.id;b.append(node("small",m.tier+" — "+m.description));list.append(b)}
  const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);const resl=node("label","Resolution");resl.append(resolutionSelect);const al=node("label","Generate audio");al.append(audioSelect);
  durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};resolutionSelect.onchange=()=>{resolution=resolutionSelect.value;refresh()};audioSelect.onchange=()=>{audio=audioSelect.value==="true";refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
- confirmRefs.addEventListener("change",()=>{const cost=model.creditRates[resolution]*duration;generateButton.disabled=previewBusy||!confirmRefs.checked||creditBalance===null||creditBalance<cost});
+ confirmRefs.addEventListener("change",()=>{const cost=model.creditRates[resolution]*duration;generateButton.disabled=previewBusy||!planValid||!confirmRefs.checked||creditBalance===null||creditBalance<cost});
  const config=node("div",null,"settings-row");config.append(dl,rl,resl,al);
- panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,previewArea,refsPanel,summary,generateButton,button("Back to concepts",()=>choosePurpose(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();mountPreview(previewArea,selection.id,i,current,{onBusy:async busy=>{previewBusy=busy;if(busy){generateButton.disabled=true;return}await refreshCredits();if(current===epoch&&!previewBusy){const cost=model.creditRates[resolution]*duration;summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+cost+" credits · "+(creditBalance===null?"Balance unavailable":creditBalance+" credits available");generateButton.disabled=!confirmRefs.checked||creditBalance===null||creditBalance<cost}},onSelect:value=>{selectedPreview=value;refresh()},getTargets:()=>referencePlan(selection.product,model,purpose).map(e=>({value:e.role==="creator"?"creator":String(e.index),label:referenceLabel(e)}))});
+ panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,previewArea,refsPanel,summary,generateButton,button("Back to concepts",()=>choosePurpose(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();mountPreview(previewArea,selection.id,i,current,{onBusy:async busy=>{previewBusy=busy;if(busy){generateButton.disabled=true;return}await refreshCredits();if(current===epoch&&!previewBusy){const cost=model.creditRates[resolution]*duration;summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+cost+" credits · "+(creditBalance===null?"Balance unavailable":creditBalance+" credits available");generateButton.disabled=!planValid||!confirmRefs.checked||creditBalance===null||creditBalance<cost}},onSelect:value=>{selectedPreview=value;refresh()},getTargets:()=>originalReferences(selection.product,model,purpose,removedProductIndices).map(e=>({value:e.role==="creator"?"creator":String(e.index),label:referenceLabel(e)})),hasSpace:()=>originalReferences(selection.product,model,purpose,removedProductIndices).length<referenceCapacity(model)});
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
 }
 async function generate(i,config){
@@ -205,7 +213,7 @@ async function poll(id,current){
  }
 }
 async function history(){
- const current=++epoch;clearTimeout(historyTimer);notice();$("studio").hidden=true;$("history").hidden=false;$("jobs").replaceChildren(loading("Loading creations…"));
+ const current=++epoch;loadSavedPreviews(current);clearTimeout(historyTimer);notice();$("studio").hidden=true;$("history").hidden=false;$("jobs").replaceChildren(loading("Loading creations…"));
  async function refresh(){
   try{const r=await api("jobs");if(current!==epoch)return;
    const pending=r.jobs.filter(j=>active.has(j.status));
@@ -431,7 +439,7 @@ function mountUgc(p){
  $("concepts").replaceChildren(panel);sync();refresh();
 }
 
-function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets}){
+function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets,hasSpace}){
  const sec=node("s-section");sec.setAttribute("heading","Preview before generation");
  const direction=creatorField("s-text-area","Optional scene changes");direction.setAttribute("max-length","500");direction.setAttribute("placeholder","E.g. bright bathroom, natural daylight, creator holding product");
  const result=node("div",null,"scene-preview-result");let busy=false,key=null;
@@ -461,16 +469,20 @@ function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets}){
     const useLabel=node("label","Use this preview");useLabel.append(usage);
     for(const [v,t] of [["none","Do not use preview"],...(row.direction?[["prompt_only","Use scene notes only"]]:[]),...(row.reference_url?[["image","Use preview image as reference"]]:[])]){const opt=node("option",t);opt.value=v;usage.append(opt)}
     const target=node("select");target.setAttribute("aria-label","Replace reference");const targetLabel=node("label","Replace which reference?");targetLabel.append(target);const warning=node("p",null,"preview-warning");
-    function targets(){const prior=target.value;target.replaceChildren();for(const t of getTargets()){const o=node("option",t.label);o.value=t.value;target.append(o)}if([...target.options].some(o=>o.value===prior))target.value=prior;}
-    function update(){targetLabel.hidden=usage.value!=="image";warning.hidden=targetLabel.hidden;
-     if(usage.value==="image"){const creator=target.value==="creator";warning.textContent=creator?"Replacing the creator image may reduce identity consistency.":"Replacing a product image may reduce product detail fidelity.";onSelect({id:row.id,usage:creator?"replace_creator":"replace_product",index:creator?null:Number(target.value),url:row.reference_url})}
+    function targets(){const prior=target.value;target.replaceChildren();const blank=node("option","Choose a reference…");blank.value="";target.append(blank);for(const t of getTargets()){const o=node("option",t.label);o.value=t.value;target.append(o)}target.value=[...target.options].some(o=>o.value===prior)?prior:"";}
+    function paint(){const image=usage.value==="image",space=hasSpace();targetLabel.hidden=!image||space;warning.hidden=!image;
+     warning.textContent=space?"A free slot is available. The preview will be added without replacing any image.":!target.value?"All slots are full. Choose a replacement or remove a product image.":target.value==="creator"?"Replacing the creator image may reduce identity consistency.":"Replacing a product image may reduce product detail fidelity.";
+    }
+    function update(){targets();paint();
+     if(usage.value==="image")onSelect({id:row.id,usage:"image",target:target.value,url:row.reference_url});
      else onSelect(usage.value==="prompt_only"?{id:row.id,usage:"prompt_only"}:null);
     }
-    targets();usage.value="none";targetLabel.hidden=true;warning.hidden=true;
+    targets();usage.value="none";paint();
     usage.addEventListener("change",update);target.addEventListener("change",update);
-    root.onModelChange=()=>{const before=target.value;targets();if(usage.value==="image"&&before!==target.value){usage.value="none";targetLabel.hidden=true;warning.hidden=true;}};
-    root.onReferenceReset=()=>{usage.value="none";targetLabel.hidden=true;warning.hidden=true};
-    onSelect(null);result.replaceChildren(img,node("p","AI preview — review product details and creator appearance."),download,useLabel,targetLabel,warning);
+    root.onModelChange=()=>{targets();if(hasSpace())target.value="";paint()};
+    root.onReferenceReset=()=>{usage.value="none";paint()};
+    const saved=node("p","Saved automatically to My Creations · no extra credits.");saved.className="preview-saved";
+    onSelect(null);result.replaceChildren(img,node("p","AI preview — review product details and creator appearance."),download,saved,useLabel,targetLabel,warning);
    }else{onSelect(null);result.replaceChildren(node("p",row.error_message||"Preview failed. Credit returned."))}
    create.textContent="Generate another preview — 1 credit";return
   }
@@ -503,4 +515,27 @@ async function openAnalytics(){
   }catch(e){if(revision===analyticsRevision)summary.replaceChildren(node("p",e.message),button("Try again",refresh,"secondary"))}
  }
  period.addEventListener("change",refresh);refresh();
+}
+
+async function loadSavedPreviews(current){
+ const root=$("savedPreviews"),more=$("morePreviews");let offset=0,busy=false;
+ root.replaceChildren(loading("Loading saved previews…"));more.hidden=true;
+ async function load(){
+  if(busy||current!==epoch)return;busy=true;more.disabled=true;
+  try{const r=await api("saved-previews?offset="+offset);if(current!==epoch)return;
+   if(offset===0)root.replaceChildren();
+   for(const p of r.previews){
+    const card=node("article",null,"tile saved-preview-card"),img=node("img");img.src=p.reference_url;img.alt=p.product_title||"Saved preview";img.loading="lazy";
+    card.append(img,node("h3",p.product_title||"Scene preview"),node("p",p.concept_title||"Saved AI image"),node("small",new Date(p.created_at).toLocaleString()));
+    if(p.direction)card.append(node("small",p.direction));
+    const actions=node("div",null,"creator-actions");const open=node("a","View image");open.href=p.reference_url;open.target="_blank";open.rel="noopener noreferrer";
+    const download=button("Download",async()=>{try{const row=await api("previews/"+p.id);if(!row.image_url)throw Error("Image unavailable.");const a=node("a");a.href=row.image_url;a.download="creatorvex-preview-"+p.id+".jpg";document.body.append(a);a.click();a.remove()}catch(e){notice(e.message,true)}},"secondary");
+    actions.append(open,download);card.append(actions);root.append(card)
+   }
+   if(!root.children.length)root.append(node("p","No saved previews yet."));
+   more.hidden=r.nextOffset===null;if(r.nextOffset!==null)offset=r.nextOffset;
+  }catch(e){if(current===epoch){if(offset===0)root.replaceChildren(node("p",e.message));more.hidden=false;more.textContent="Retry previews"}}
+  finally{busy=false;more.disabled=false}
+ }
+ more.textContent="Load more previews";more.onclick=load;await load();
 }

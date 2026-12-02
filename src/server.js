@@ -289,12 +289,12 @@ app.post("/api/jobs",async(req,res)=>{
     const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
     const usage=req.body.previewUsage??(req.body.previewId?"prompt_only":"none");
-    if(!["none","prompt_only","replace_creator","replace_product"].includes(usage))throw fail(400,"Invalid preview usage.");
+    if(!["none","prompt_only","add_preview","replace_creator","replace_product"].includes(usage))throw fail(400,"Invalid preview usage.");
     const preview=usage==="none"?{direction:"",url:null}:await resolvePreviewReference(c,req.shop,conceptSetId,conceptIndex,req.body.previewId,req.body.previewReferenceUrl,usage);
     const sceneDirection=preview.direction;
     let finalPlan;
-    try{finalPlan=referencePlan(set.product,s.model,set.purpose,usage,req.body.replaceProductIndex,preview.url);
-     if(req.body.confirmedFinalReferences!==undefined||usage.startsWith("replace_"))confirmPlan(finalPlan,req.body);
+    try{finalPlan=referencePlan(set.product,s.model,set.purpose,usage,req.body.replaceProductIndex,preview.url,req.body.removedProductIndices??[]);
+     if(req.body.confirmedFinalReferences!==undefined||usage==="add_preview"||usage.startsWith("replace_")||req.body.removedProductIndices!==undefined)confirmPlan(finalPlan,req.body);
      else{const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);if(JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw Error("Confirm the exact product reference photos before generating.");if(set.purpose==="ugc")assertUgcConfirmation(set.product,s,req.body);}
     }catch(e){throw fail(400,e.message)}
     if(set.purpose==="ugc"){if(s.audio!==true)throw fail(400,"UGC requires audio.");await assertCreatorCurrent(c,req.shop,set.product.creator);}

@@ -1,3 +1,4 @@
+import {referenceCapacity} from "../public/reference-plan.js";
 // API capability and conservative USD rate estimates, not account-specific invoices.
 // Sources: Higgsfield API references and playgrounds, December 1, 2026.
 // Integer mills of a dollar per output second, rounded up where needed.
@@ -24,7 +25,7 @@ export function creditsPerSecond(modelId,resolution){
  return Math.ceil(mills/100);
 }
 export function publicModels(){
- return MODELS.map(({path,...m})=>({...m,ugcReferenceLimit:["wan-prime","seedance25"].includes(m.id)?4:0,creditRates:Object.fromEntries(m.resolutions.map(r=>[r,creditsPerSecond(m.id,r)]))}));
+ return MODELS.map(({path,...m})=>({...m,referenceLimit:referenceCapacity(m),ugcReferenceLimit:["wan-prime","seedance25"].includes(m.id)?4:0,creditRates:Object.fromEntries(m.resolutions.map(r=>[r,creditsPerSecond(m.id,r)]))}));
 }
 export function settings(input={}){
  const m=MODELS.find(x=>x.id===(input.modelId??"seedance25"));
@@ -38,7 +39,7 @@ export function settings(input={}){
 }
 export function videoInput(product,prompt,s,purpose,finalReferences){
  const base={prompt,duration:s.duration,resolution:s.resolution};
- if(finalReferences!==undefined&&(!Array.isArray(finalReferences)||!finalReferences.length||finalReferences.length>(purpose==="ugc"?4:s.model.mode==="first_frame"?1:3)||finalReferences.some(u=>typeof u!=="string"||!u.startsWith("https://"))))throw Error("Invalid final references.");
+ if(finalReferences!==undefined&&(!Array.isArray(finalReferences)||!finalReferences.length||finalReferences.length>referenceCapacity(s.model)||finalReferences.some(u=>typeof u!=="string"||!u.startsWith("https://"))))throw Error("Invalid final references.");
  if(s.model.mode==="first_frame")return {...base,image_url:finalReferences?finalReferences[0]:product.images[0]};
  const refs=product.images.slice(0,3);if(purpose==="ugc"){if(!product.creator?.image_url||!["wan-prime","seedance25"].includes(s.model.id)||s.audio!==true||!refs.length)throw Error("UGC requires confirmed creator and product references.");refs.push(product.creator.image_url)}
  const body={...base,image_urls:finalReferences||refs,aspect_ratio:s.ratio};

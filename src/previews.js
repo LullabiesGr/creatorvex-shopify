@@ -50,6 +50,11 @@ export function installPreviews(app,{db,reserve,shopProfile}){
   await recover(req.shop);
   const {rows}=await db.query("select "+columns+" from creatorvex.scene_previews where shop=$1 and concept_set_id=$2 order by created_at desc limit 20",[req.shop,id]);res.json({previews:rows});
  });
+ app.get("/api/saved-previews",async(req,res)=>{
+  const offset=Number(req.query.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw fail(400,"Invalid page.");
+  const {rows}=await db.query("select p.id,p.direction,p.created_at,p.concept_index,encode(sha256(p.image_bytes),'hex') as digest,c.product->>'title' as product_title,c.concepts->p.concept_index->>'title' as concept_title from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.shop=$1 and p.status='completed' and p.image_bytes is not null order by p.created_at desc,p.id desc limit 25 offset $2",[req.shop,offset]);
+  res.json({previews:rows.slice(0,24).map(({digest,...row})=>({...row,reference_url:previewLink(row.id,digest)})),nextOffset:rows.length>24?offset+24:null});
+ });
  app.get("/api/previews/:id",async(req,res)=>{
   if(!uuid.test(req.params.id))throw fail(400,"Invalid preview.");
   await recover(req.shop);
