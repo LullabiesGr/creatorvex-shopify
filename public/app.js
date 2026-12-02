@@ -49,15 +49,17 @@ function choosePurpose(p){
  ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
  const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
  $("concepts").replaceChildren(make("Advertising Video","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
+ const custom=node("article",null,"tile");const field=node("s-text-area");field.setAttribute("label","Your video prompt");field.setAttribute("max-length","2000");field.setAttribute("placeholder","Describe the scene, camera movement, lighting and product action…");const mode=node("s-select");mode.setAttribute("label","Video purpose");for(const [v,t] of [["advertising","Advertising video"],["showcase","Product showcase"]]){const o=node("s-option",t);o.value=v;mode.append(o)}mode.value="advertising";custom.append(node("h3","Write your own prompt"),node("p","Use your own instructions instead of AI-generated concepts. Your product photos remain the reference."),mode,field,button("Continue with custom prompt",()=>{const value=String(field.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}purpose=mode.value||"advertising";concepts(p,value)}));$("concepts").append(custom);
 }
-async function concepts(p){
+async function concepts(p,customPrompt){
  const current=++epoch;chosen=p;selection=null;jobKey=null;notice();show("conceptSection");$("chosen").textContent=p.title;$("concepts").replaceChildren(loading("Your AI creative director is developing four concepts…"));
  try{
-  const r=await api("concepts",{productId:p.id,purpose});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
+  const r=await api("concepts",{productId:p.id,purpose,...(customPrompt?{customPrompt}:{})});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
+  if(customPrompt){await chooseSettings(0);return}
   r.concepts.forEach((c,i)=>{
     const card=node("article",null,"tile");card.append(node("span",c.style,"pill"),node("h3",c.title),node("strong",c.hook),node("p",c.storyboard),node("small",c.visual_direction),node("p","CTA: "+c.cta),button("Choose concept",()=>chooseSettings(i)));$("concepts").append(card)
   })
- }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>concepts(p),"secondary"))}}
+ }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>concepts(p,customPrompt),"secondary"))}}
 }
 async function chooseSettings(i){
  if(!selection)return;
@@ -86,7 +88,7 @@ async function chooseSettings(i){
  durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};resolutionSelect.onchange=()=>{resolution=resolutionSelect.value;refresh()};audioSelect.onchange=()=>{audio=audioSelect.value==="true";refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
  const config=node("div",null,"settings-row");config.append(dl,rl,resl,al);
- panel.append(node("h3",selection.concepts[i].title),node("p","Choose your generation model"),list,config,summary,generateButton,button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
+ panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,summary,generateButton,button("Back to concepts",()=>concepts(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
 }
 async function generate(i,config){
