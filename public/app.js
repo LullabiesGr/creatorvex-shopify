@@ -122,6 +122,39 @@ async function generate(i,config){
  try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey,...config});await refreshCredits();if(current===epoch)await poll(job.id,current)}
  catch(e){await refreshCredits();if(current===epoch){notice(e.message,true);$("videoResult").replaceChildren(node("p","Check My creations for the request before creating another video."))}}
 }
+function qualityPanel(job){
+ const panel=node("section",null,"tile");panel.style.cssText="padding:12px;margin:8px 0;display:grid;gap:6px";
+ const title=node("strong","AI Quality Score"),body=node("div","Checking visual quality…");panel.append(title,body);
+ let attempts=0;
+ async function refresh(){
+  try{
+   const {state,review}=await api("jobs/"+job.id+"/quality");
+   if(!panel.isConnected)return;
+   if(state==="pending"||state==="checking"){
+    body.replaceChildren(node("small",state==="pending"?"Quality review queued…":"AI is reviewing sampled frames…"));
+    if(++attempts<90)setTimeout(refresh,6000);else body.textContent="Quality review pending. Reopen My creations to see the result.";return;
+   }
+   if(state==="not_checked"){panel.hidden=true;return}
+   if(state!=="complete"||!review){body.textContent="Quality review unavailable. Your video is ready to use.";return}
+   const score=review.score;
+   if(Number.isInteger(score)&&score>=0&&score<=100){
+    const line=node("strong",score+"/100 — "+(score>=90?"Excellent":score>=75?"Good":score>=60?"Fair":"Needs review"));line.style.fontSize="18px";
+    const meter=node("progress");meter.max=100;meter.value=score;meter.style.width="100%";
+    body.replaceChildren(line,meter);
+   }else body.replaceChildren(node("p","Insufficient visible product detail for an overall score."));
+   const names={product:"Product fidelity",packaging:"Logo & packaging",naturalness:"Face & hands",visual:"Visual quality"};
+   const details=node("details");details.append(node("summary","Quality breakdown"));
+   for(const [key,label] of Object.entries(names))details.append(node("p",label+": "+(Number.isInteger(review.criteria?.[key])?review.criteria[key]+"/100":"Not assessable")));
+   if(review.summary)details.append(node("p",review.summary));
+   for(const issue of review.issues||[])details.append(node("p","Possible issue: "+issue));
+   body.append(details,node("small","AI estimate from "+review.frameCount+" sampled frames; not a guarantee. Audio and motion are not assessed."));
+  }catch{
+   if(!panel.isConnected)return;
+   if(++attempts<3)setTimeout(refresh,6000);else body.textContent="Quality review unavailable. Your video is ready to use.";
+  }
+ }
+ setTimeout(refresh,0);return panel;
+}
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
