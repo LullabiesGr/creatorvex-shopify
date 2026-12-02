@@ -48,11 +48,23 @@ async function products(append=false){
  }catch(e){if(current===epoch){notice(e.message,true);if(!append)$("products").replaceChildren(node("p","Unable to load catalog."))}}finally{$("more").disabled=false}
 }
 function show(section){for(const id of ["productsSection","conceptSection","videoSection"])$(id).hidden=id!==section}
+function modeExample(kind){
+ const base="/static/mode-examples/"+({advertising:"ads",showcase:"showcase",ugc:"ugc"}[kind]);
+ const root=node("div",null,"mode-example");root.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:12px 0;align-items:start";root.hidden=true;root.style.display="none";
+ const makeColumn=(label,media)=>{const col=node("div");col.style.cssText="min-width:0;display:grid;gap:6px";col.append(node("small",label),media);return col};
+ const img=node("img");img.alt="Example reference image";img.loading="lazy";img.style.cssText="width:100%;aspect-ratio:2/3;object-fit:contain;background:#f4f4f4;border-radius:8px;display:block";
+ const video=node("video");video.controls=true;video.playsInline=true;video.preload="none";video.poster=base+"-input.webp";video.style.cssText=img.style.cssText;video.setAttribute("aria-label","Example generated video");
+ const failed=()=>{root.hidden=true;root.style.display="none"};
+ img.addEventListener("load",()=>{root.hidden=false;root.style.display="grid"},{once:true});
+ img.addEventListener("error",failed,{once:true});video.addEventListener("error",()=>{video.replaceWith(node("small","Example video unavailable."))},{once:true});
+ video.addEventListener("play",()=>{for(const other of document.querySelectorAll(".mode-example video"))if(other!==video)other.pause()});
+ root.append(makeColumn("Reference image",img),makeColumn("Generated video",video));img.src=base+"-input.webp";video.src=base+"-output.mp4";return root;
+}
 function choosePurpose(p){
  ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
- const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
+ const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),modeExample(kind),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
  $("concepts").replaceChildren(make("Cinematic Ads","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
- const ugc=node("article",null,"tile");ugc.append(node("h3","UGC Video"),node("p","Choose a reusable AI creator to present your product."),button("Choose AI creator",()=>mountUgc(p)));$("concepts").append(ugc);
+ const ugc=node("article",null,"tile");ugc.append(node("h3","UGC Video"),node("p","Choose a reusable AI creator to present your product."),modeExample("ugc"),button("Choose AI creator",()=>mountUgc(p)));$("concepts").append(ugc);
  const custom=node("article",null,"tile");const field=node("s-text-area");field.setAttribute("label","Your video prompt");field.setAttribute("max-length","2000");field.setAttribute("placeholder","Describe the scene, camera movement, lighting and product action…");const mode=node("s-select");mode.setAttribute("label","Video purpose");for(const [v,t] of [["advertising","Advertising video"],["showcase","Product showcase"]]){const o=node("s-option",t);o.value=v;mode.append(o)}mode.value="advertising";custom.append(node("h3","Write your own prompt"),node("p","Use your own instructions instead of AI-generated concepts. Your product photos remain the reference."),mode,field,button("Continue with custom prompt",()=>{const value=String(field.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}purpose=mode.value||"advertising";concepts(p,value)}));$("concepts").append(custom);
 }
 async function concepts(p,customPrompt,creator){
@@ -161,6 +173,7 @@ function videoCard(job){
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
  if(job.status==="completed"&&job.video_url){
+ card.append(qualityPanel(job));
  const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");
  const actions=node("div");actions.style.cssText="display:flex;flex-wrap:wrap;gap:8px";
  const gallery=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,gallery,info));
