@@ -357,9 +357,9 @@ function avatarCard(c,onSelect,refresh){
  if(!c.is_default){const del=button("Delete",async()=>{if(!confirm("Delete this personal AI creator?"))return;del.disabled=true;try{await api("creators/"+c.id+"/delete",{});await refresh()}catch(e){notice(e.message,true);del.disabled=false}},"secondary");del.setAttribute("tone","critical");del.disabled=active.has(c.status);actions.append(del)}
  card.append(actions);return card
 }
-async function creatorQuotaText(q){return !q?"Checking creator limit…":q.pro?`${q.used} personal creators · Unlimited with Pro`:`${q.used} / ${q.limit} personal creators used · Free plan`}
+function creatorQuotaText(q){return !q?"Checking creator limit…":q.pro?`${q.used} personal creators · Unlimited with Pro`:`${q.used} / ${q.limit} personal creators used · Free plan`}
 function creatorLimitNotice(q){const box=node("div",null,"tile");box.append(node("strong",creatorQuotaText(q)),node("p",q.available===false?"Shopify billing verification is unavailable. Try again later.":"Upgrade to CreatorVex Pro for unlimited personal creators, or delete an unused personal creator."),button("View plans",openPlans,"secondary"));return box}
-function renderCreatorLibrary(root,onSelect){
+async function renderCreatorLibrary(root,onSelect){
  clearTimeout(root.creatorTimer);
  let revision=(root.creatorRevision||0)+1;root.creatorRevision=revision;
  if(!root.children.length)root.replaceChildren(loading("Loading AI creators…"));
