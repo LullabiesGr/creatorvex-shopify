@@ -103,7 +103,7 @@ function videoCard(job){
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
- if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,b,info));b.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b);card.append(button("Manage video showcase",()=>openShowcase(job,card),"secondary"))}
+ if(job.status==="completed"&&job.video_url){const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");const b=button(job.publish_status==="published"?"Sync product showcase":"Add to product page",()=>publish(job,b,info));b.disabled=["unknown","uploading","linking"].includes(job.publish_status);card.append(info,b);card.append(button("Manage video showcase",()=>openShowcase(job,card),"secondary"))}
  return card
 }
 async function openShowcase(job,card){
@@ -143,14 +143,28 @@ async function openShowcase(job,card){
  }catch(e){panel.replaceChildren(node("p",e.message))}
 }
 async function publish(job,b,info){
- if(!confirm("Add this AI video to the original Shopify product gallery? Existing media will remain unchanged."))return;
+ if(!confirm("Publish this video to the product page and, on Pro, the Video Showcase? Existing media will remain unchanged."))return;
  b.disabled=true;const current=epoch;
  try{
   for(let i=0;i<30&&current===epoch;i++){
    info.textContent="Uploading or processing on Shopify…";
    const r=await api("jobs/"+job.id+"/publish",{});
    if(current!==epoch)return;
-   if(r.status==="published"){b.textContent="Added to product page";info.textContent="Video added to product gallery.";return}
+   if(r.status==="published"){
+     job.publish_status="published";
+     info.textContent="Video added to product gallery. Checking Showcase…";
+     try{
+      const billing=await api("billing");
+      if(billing.pro){
+       const settings=await api("showcase-settings");
+       const result=await api("jobs/"+job.id+"/publish",{destination:"showcase",layout:settings.layout||"carousel"});
+       if(result.status!=="showcase_published")throw Error(result.error||"Showcase status: "+result.status);
+       info.textContent="Published to product gallery and Video Showcase.";
+      }else info.textContent="Published to product gallery. Video Showcase requires Pro.";
+      b.textContent="Published";b.disabled=true;
+     }catch(e){info.textContent="Gallery published. Showcase: "+e.message;b.textContent="Retry showcase";b.disabled=false}
+     return
+   }
    if(r.status!=="processing"){info.textContent=r.error||"Status: "+r.status;b.disabled=["unknown","uploading","linking"].includes(r.status);return}
    await new Promise(r=>setTimeout(r,4000));
   }
@@ -221,4 +235,4 @@ $("closeSettings").onclick=()=>{$("displaySettings").hidden=true};
 for(const id of ["showcaseLayout","showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"])$(id).addEventListener("input",renderSettingsPreview);
 $("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{layout:$("showcaseLayout").value,heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
 
-const page=new URLSearchParams(location.search).get("page");if(["creations","settings","billing"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();}
+const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","settings","billing"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();}
