@@ -1,4 +1,5 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
+import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
@@ -39,7 +40,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
 });
 app.use(express.json({limit:"32kb"}));
 app.use("/static",express.static(new URL("../public/",import.meta.url).pathname,{index:false}));
-app.get(["/","/creations","/settings","/billing"],async(req,res)=>{
+app.get(["/","/creators","/creations","/settings","/billing"],async(req,res)=>{
   const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
@@ -242,6 +243,7 @@ app.get("/api/account",async(req,res)=>{
  const {rows:[a]}=await db.query("select credits from creatorvex.shop_accounts where shop=$1",[req.shop]);
  res.json({credits:a.credits,creditValueCents:CREDIT_VALUE_CENTS});
 });
+installCreators(app,{db,reserve,shopProfile});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
@@ -251,7 +253,7 @@ app.post("/api/concepts",async(req,res)=>{
   if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
   const {product:p}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
   if(!p)throw fail(404,"Product not found.");
-  const product=cleanProduct(p);if(purpose==="ugc"){const c=req.body?.creator; if(!c||!["woman","man"].includes(c.persona)||!["English","Greek","Spanish","French","German","Italian"].includes(c.language)||!["home","studio","outdoors"].includes(c.environment))throw fail(400,"Invalid creator settings.");product.creator={persona:c.persona,language:c.language,environment:c.environment};}if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");
+  const product=cleanProduct(p);if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");if(purpose==="ugc"){const c=req.body?.creator,options=ugcOptions(c);const avatar=await resolveCreator(db,req.shop,c.id);product.creator={id:avatar.id,name:avatar.name,gender:avatar.gender,age:avatar.age,image_url:avatar.image_url,...options};}
   const setId=await reserve(req.shop,async c=>{
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.concept_sets where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_CONCEPT_LIMIT",20))throw fail(429,"Daily concept limit reached.");
@@ -283,7 +285,7 @@ app.post("/api/jobs",async(req,res)=>{
     if(!set?.concepts?.[conceptIndex])throw fail(404,"Concept not found.");
     const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);
     if(!refs.length||JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw fail(400,"Confirm the exact product reference photos before generating.");
-    if(set.purpose==="ugc"&&(s.model.mode!=="reference"||!s.model.audio||s.audio!==true))throw fail(400,"UGC requires an audio-capable reference video model.");
+    if(set.purpose==="ugc"){assertUgcConfirmation(set.product,s,req.body);await assertCreatorCurrent(c,req.shop,set.product.creator);}
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.jobs where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_VIDEO_LIMIT",3))throw fail(429,"Daily video limit reached.");
     const {rows:[total]}=await c.query("select count(*)::int as n from creatorvex.jobs where created_at > now()-interval '24 hours'");
@@ -294,7 +296,7 @@ app.post("/api/jobs",async(req,res)=>{
   });
   if(existing)return res.json(job);
   let prompt;
-  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose)}
+  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose);if(set.purpose==="ugc")prompt=referencePrompt(set.product,prompt)}
   catch{
     await reserve(req.shop,async c=>{
       const updated=await c.query("update creatorvex.jobs set status='failed',error='Prompt generation failed; credits returned',updated_at=now() where id=$1 and shop=$2 and status='submitting'",[job.id,req.shop]);

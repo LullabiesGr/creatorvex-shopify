@@ -24,7 +24,7 @@ export function creditsPerSecond(modelId,resolution){
  return Math.ceil(mills/100);
 }
 export function publicModels(){
- return MODELS.map(({path,...m})=>({...m,creditRates:Object.fromEntries(m.resolutions.map(r=>[r,creditsPerSecond(m.id,r)]))}));
+ return MODELS.map(({path,...m})=>({...m,ugcReferenceLimit:["wan-prime","seedance25"].includes(m.id)?4:0,creditRates:Object.fromEntries(m.resolutions.map(r=>[r,creditsPerSecond(m.id,r)]))}));
 }
 export function settings(input={}){
  const m=MODELS.find(x=>x.id===(input.modelId??"seedance25"));
@@ -39,7 +39,8 @@ export function settings(input={}){
 export function videoInput(product,prompt,s,purpose){
  const base={prompt,duration:s.duration,resolution:s.resolution};
  if(s.model.mode==="first_frame")return {...base,image_url:product.images[0]};
- const body={...base,image_urls:product.images.slice(0,3),aspect_ratio:s.ratio};
+ const refs=product.images.slice(0,3);if(purpose==="ugc"){if(!product.creator?.image_url||!["wan-prime","seedance25"].includes(s.model.id)||s.audio!==true||!refs.length)throw Error("UGC requires confirmed creator and product references.");refs.push(product.creator.image_url)}
+ const body={...base,image_urls:refs,aspect_ratio:s.ratio};
  if(s.model.audio)body.generate_audio=s.audio??(purpose!=="showcase");
  if(s.model.id==="seedance25")body.output_format="mp4";
  if(s.model.id==="wan-prime")body.enable_thinking=false;
