@@ -25,8 +25,8 @@ async function api(path,body){
   const r=await fetch("/api/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const data=await r.json();if(!r.ok)throw Error(data.error||"Request failed");return data
 }
-function button(label,action,cls){const b=node("button",label,cls);b.type="button";b.addEventListener("click",action);return b}
-function loading(text){const e=node("div",null,"progress");e.append(node("div",null,"loader"),node("p",text));return e}
+function button(label,action,cls){const b=node("s-button",label,cls);b.setAttribute("variant",cls==="secondary"?"secondary":"primary");b.type="button";b.addEventListener("click",action);return b}
+function loading(text){const e=node("div",null,"progress");e.append(node("s-spinner"),node("p",text));return e}
 async function products(append=false){
  const current=++epoch;
  if(!append){$("products").replaceChildren(loading("Loading your catalog…"));cursor=null}
@@ -67,9 +67,9 @@ async function chooseSettings(i){
  await refreshCredits();if(current!==epoch)return;
  let model=models[0],duration=5,ratio=model.ratios[0],resolution=model.resolution,audio=purpose!=="showcase";
  const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
- const durationSelect=node("select"),ratioSelect=node("select"),resolutionSelect=node("select"),audioSelect=node("select"),summary=node("p",null,"estimate");
+ const durationSelect=node("s-select"),ratioSelect=node("s-select"),resolutionSelect=node("s-select"),audioSelect=node("s-select"),summary=node("p",null,"estimate");
  const generateButton=button("Generate video",()=>generate(i,{modelId:model.id,duration,aspectRatio:ratio,resolution,...(model.audio?{generateAudio:audio}:{}),expectedCredits:model.creditRates[resolution]*duration}));
- function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("option",label(v));o.value=String(v);return o}));select.value=String(value)}
+ function options(select,values,value,label){select.replaceChildren(...values.map(v=>{const o=node("s-option",label(v));o.value=String(v);return o}));select.value=String(value)}
  function refresh(){
   for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
   if(!model.durations.includes(duration))duration=model.durations[0];
@@ -182,7 +182,7 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>{const q=Number($("buyQuantity").value);$("buyCredits").textContent="Buy "+q+" credits — $"+(q*.2).toFixed(2)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
+$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>{const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · $"+(q*.2).toFixed(2);$("buyCredits").textContent="Buy "+q+" credits — $"+(q*.2).toFixed(2)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
 
 function mountLayoutChoices(){
  const select=$("showcaseLayout");
