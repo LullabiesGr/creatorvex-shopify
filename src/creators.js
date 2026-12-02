@@ -15,7 +15,9 @@ export function creatorInput(b={}){
  const name=str(b.name,80,true),gender=str(b.gender,40,true),age=Number(b.age);
  if(!["woman","man","non-binary"].includes(gender)||!Number.isInteger(age)||age<18||age>100)throw fail(400,"Choose an adult creator (18–100).");
  const appearance=str(b.appearance,300),hair=str(b.hair,200),clothing=str(b.clothing,200),custom=str(b.customPrompt,1000);
- const prompt="Photorealistic reference portrait of a fictional adult AI creator, age "+age+", gender "+gender+". Natural face, clear front-facing head and upper body, neutral expression, realistic skin texture, soft daylight, uncluttered background, single person, no logos or text. Appearance: "+appearance+". Hair: "+hair+". Clothing: "+clothing+". Additional creative direction: "+custom+". The subject must remain a fictional adult; do not imitate a named real person.";
+ const skinTone=str(b.skinTone,100),eyeColor=str(b.eyeColor,100),hairColor=str(b.hairColor,100);
+ const details=[["Overall appearance",appearance],["Skin tone",skinTone],["Eye color",eyeColor],["Hair color",hairColor],["Hair style",hair],["Clothing",clothing],["Additional creative direction",custom]].filter(([,v])=>v).map(([label,v])=>label+": "+v+".").join(" ");
+ const prompt="Photorealistic reference portrait of a fictional adult AI creator, age "+age+", gender "+gender+". Natural face, clear front-facing head and upper body, neutral expression, realistic skin texture, soft daylight, uncluttered background, single person, no logos or text. "+(details?details+" ":"Choose natural, visually coherent characteristics. ")+"The subject must remain a fictional adult; do not imitate a named real person.";
  return {name,gender,age,prompt};
 }
 export function soulPayload(prompt){return {prompt,resolution:"1080p",aspect_ratio:"3:4",batch_size:1,enhance_prompt:true}}

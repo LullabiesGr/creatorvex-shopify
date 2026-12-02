@@ -1,3 +1,4 @@
+import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
 const $=id=>document.getElementById(id);
 let creditBalance=null;
 let billingBusy=false;
@@ -293,27 +294,46 @@ async function renderCreatorLibrary(root,onSelect){
  }
  await refresh();
 }
+function presetCreatorField(label,choices,{max=100,defaultValue=AUTO,age=false}={}){
+ const wrap=node("div",null,"creator-option");
+ const select=creatorField("s-select",label);
+ const values=[...(age?[]:[[AUTO,"Let AI decide"]]),...choices.map(v=>[String(v),String(v)]),[CUSTOM,"Custom…"]];
+ for(const [v,t] of values){const o=node("s-option",t);o.value=v;select.append(o)}
+ select.value=String(defaultValue);
+ const custom=creatorField(age?"s-number-field":"s-text-field","Custom "+label.toLowerCase());
+ if(age){custom.setAttribute("min","18");custom.setAttribute("max","100");custom.setAttribute("step","1")}
+ else custom.setAttribute("max-length",String(max));
+ const customWrap=node("div");customWrap.append(custom);
+ const sync=()=>{customWrap.hidden=select.value!==CUSTOM};
+ select.addEventListener("change",sync);select.addEventListener("input",sync);sync();
+ wrap.append(select,customWrap);
+ return {wrap,select,custom,get choice(){return select.value},get customValue(){return custom.value}};
+}
 function createCreatorForm(root,onReady){
  const form=node("s-section");form.setAttribute("heading","Create AI Creator");
  const name=creatorField("s-text-field","Creator name");name.setAttribute("max-length","80");
  const gender=creatorSelect("Gender",["woman","man","non-binary"]);
- const age=creatorField("s-number-field","Age",26);age.setAttribute("min","18");age.setAttribute("max","100");
- const appearance=creatorField("s-text-field","Appearance");appearance.setAttribute("max-length","300");
- const hair=creatorField("s-text-field","Hair style");hair.setAttribute("max-length","200");
- const clothing=creatorField("s-text-field","Clothing style");clothing.setAttribute("max-length","200");
- const custom=creatorField("s-text-area","Custom prompt");custom.setAttribute("max-length","1000");
- const formFields=[name,gender,age,appearance,hair,clothing,custom];const status=node("div");let payload=null,busy=false;
+ const age=presetCreatorField("Age",AGE_PRESETS,{age:true,defaultValue:"25"});
+ const traits=Object.fromEntries(Object.entries(CREATOR_OPTIONS).map(([key,{label,choices,max}])=>[key,presetCreatorField(label,choices,{max})]));
+ const custom=creatorField("s-text-area","Additional instructions (optional)");custom.setAttribute("max-length","1000");
+ custom.setAttribute("placeholder","E.g. subtle freckles, glasses, a warm smile…");
+ const formFields=[name,gender,age.select,age.custom,...Object.values(traits).flatMap(t=>[t.select,t.custom]),custom];const status=node("div");let payload=null,busy=false;
+ const identityGrid=node("div",null,"creator-fields");identityGrid.append(name,gender,age.wrap);
+ const lookGrid=node("div",null,"creator-fields");lookGrid.append(...Object.values(traits).map(t=>t.wrap));
  const generate=button("Generate Creator — 1 credit",async()=>{
-  if(busy)return;notice();
-  if(!payload){
-   const ageValue=Number(age.value),n=String(name.value||"").trim();
-   if(!n||n.length>80||!Number.isInteger(ageValue)||ageValue<18||ageValue>100){status.replaceChildren(node("s-banner","Enter a name and adult age from 18 to 100."));return}
-   if((await refreshCredits())<1){status.replaceChildren(node("s-banner","Not enough credits."));return}
-   if(!confirm("Generate this creator for 1 credit? Failed generation returns the credit."))return;
-   payload={name:n,gender:gender.value,age:ageValue,appearance:String(appearance.value||""),hair:String(hair.value||""),clothing:String(clothing.value||""),customPrompt:String(custom.value||""),expectedCredits:1,idempotencyKey:crypto.randomUUID()};
-  }
-  busy=true;generate.disabled=true;for(const f of formFields)f.disabled=true;status.replaceChildren(loading("Creating your AI creator at 1080p…"));
+  if(busy)return;busy=true;generate.disabled=true;notice();
   try{
+   if(!payload){
+    const n=String(name.value||"").trim();
+    if(!n||n.length>80)throw Error("Enter a creator name (1–80 characters).");
+    const ageValue=resolveAge(age.choice,age.customValue);
+    const details=Object.fromEntries(Object.entries(traits).map(([key,t])=>[key,resolveCharacteristic(key,t.choice,t.customValue)]));
+    for(const f of formFields)f.disabled=true;
+    if((await refreshCredits())<1)throw Error("Not enough credits or balance unavailable.");
+    if(!confirm("Generate this creator for 1 credit? Failed generation returns the credit."))return;
+    payload={name:n,gender:gender.value,age:ageValue,...details,customPrompt:String(custom.value||""),expectedCredits:1,idempotencyKey:crypto.randomUUID()};
+   }
+   for(const f of formFields)f.disabled=true;status.replaceChildren(loading("Creating your AI creator at 1080p…"));
    let row=await api("creators",payload);await refreshCredits();
    while(root.isConnected&&active.has(row.status)){status.replaceChildren(loading(row.status==="queued"?"Your creator is queued…":"Generating and saving your creator…"));await new Promise(r=>setTimeout(r,5000));try{row=await api("creators/"+row.id)}catch{status.replaceChildren(loading("Connection interrupted. Checking again…"))}}
    if(!root.isConnected)return;
@@ -321,11 +341,10 @@ function createCreatorForm(root,onReady){
    if(row.status==="completed"){const img=node("img");img.src=row.image_url;img.alt=row.name;img.className="creator-reference";status.replaceChildren(img,node("p",row.name+" is ready. Saved to My Creators."));await onReady(row)}
    else{status.replaceChildren(node("s-banner",row.error_message||"Creator generation did not complete."));await onReady(null)}
    generate.textContent="Generate Creator — 1 credit";for(const f of formFields)f.disabled=false;
-  }catch(e){status.replaceChildren(node("s-banner",e.message+" Retry will use the same request ID to avoid duplicate charges."));generate.textContent="Retry same request";if(!payload)for(const f of formFields)f.disabled=false}
-  finally{busy=false;generate.disabled=false}
+  }catch(e){status.replaceChildren(node("s-banner",e.message+(payload?" Retry will use the same request ID to avoid duplicate charges.":"")));generate.textContent=payload?"Retry same request":"Generate Creator — 1 credit"}
+  finally{busy=false;generate.disabled=false;if(!payload)for(const f of formFields)f.disabled=false}
  });
- const grid=node("div",null,"creator-fields");grid.append(...formFields);
- form.append(grid,node("s-paragraph","One photorealistic 1080p reference image. This is a fictional adult avatar. Reuse and storage are free."),generate,status);
+ form.append(node("s-heading","Creator identity"),identityGrid,node("s-heading","Customize the look"),node("s-paragraph","Choose ready-made characteristics, let AI decide, or select Custom to describe your own. Only the name, gender and adult age are required."),lookGrid,custom,node("s-paragraph","One photorealistic 1080p reference image. This is a fictional adult avatar. Reuse and storage are free."),generate,status);
  root.replaceChildren(form);
 }
 function openCreators(){
