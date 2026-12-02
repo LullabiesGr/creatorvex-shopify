@@ -52,12 +52,13 @@ export async function inspectQuality(job){
  if(response.status!=="completed"||!result)throw Error("Incomplete quality response");
  return {...scoreQuality(JSON.parse(result.text)),frameCount:samples.length};
 }
-const migration=`alter table creatorvex.jobs add column if not exists quality_state text, add column if not exists quality_started_at timestamptz, add column if not exists quality_review jsonb;
+const migration=`set local lock_timeout='2s'; set local statement_timeout='5s';
+alter table creatorvex.jobs add column if not exists quality_state text, add column if not exists quality_started_at timestamptz, add column if not exists quality_review jsonb;
 alter table creatorvex.jobs alter column quality_state set default 'pending';`;
 export function installQuality(app,db){
  let ready=false,busy=false;
  app.get("/api/jobs/:id/quality",async(req,res)=>{
-  if(!/^[0-9a-f-]{36}$/i.test(req.params.id))return res.sendStatus(400);
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id))return res.sendStatus(400);
   if(!ready)return res.json({state:"unavailable"});
   const {rows:[row]}=await db.query("select quality_state,quality_review from creatorvex.jobs where id=$1 and shop=$2 and status='completed'",[req.params.id,req.shop]);
   if(!row)return res.sendStatus(404);
