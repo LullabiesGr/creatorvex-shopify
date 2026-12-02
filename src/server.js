@@ -10,6 +10,7 @@ import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,gen
 import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
 import {previewClips,creationClips} from "./settings-preview.js";
 import express from "express";
+import {installQuality} from "./quality.js";
 import {validateShopifyToken} from "./auth.js";
 import pg from "pg";
 import {createHmac,timingSafeEqual} from "node:crypto";
@@ -291,6 +292,7 @@ app.post("/api/concepts",async(req,res)=>{
   await db.query("update creatorvex.concept_sets set concepts=$1 where id=$2 and shop=$3",[JSON.stringify(concepts),setId,req.shop]);
   res.json({id:setId,product,concepts,purpose});
 });
+installQuality(app,db);
 const publicJob="id,status,video_url,error,created_at,updated_at,concept_index,model_id,duration,aspect_ratio,resolution,publish_status,publish_error";
 app.get("/api/jobs",async(req,res)=>{
   const {rows}=await db.query("select j.id,j.status,j.video_url,j.error,j.created_at,j.updated_at,j.concept_index,j.model_id,j.duration,j.aspect_ratio,j.resolution,j.publish_status,j.publish_error,c.product->>'title' as product_title,c.concepts->j.concept_index->>'title' as concept_title from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.shop=$1 order by j.created_at desc limit 50",[req.shop]);res.json({jobs:rows})
