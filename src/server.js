@@ -245,6 +245,8 @@ app.get("/api/account",async(req,res)=>{
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
+  const customPrompt=req.body?.customPrompt;
+  if(customPrompt!==undefined&&(typeof customPrompt!=="string"||!customPrompt.trim()||customPrompt.length>2000))throw fail(400,"Enter a prompt of 1–2000 characters.");
   const id=req.body?.productId;
   if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
   const {product:p}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
@@ -257,7 +259,7 @@ app.post("/api/concepts",async(req,res)=>{
     if(total.n>=limit("GLOBAL_DAILY_CONCEPT_LIMIT",200))throw fail(429,"Studio daily capacity reached. Try again later.");
     const {rows:[row]}=await c.query("insert into creatorvex.concept_sets(shop,product,purpose) values($1,$2,$3) returning id",[req.shop,JSON.stringify(product),purpose]);return row.id
   });
-  const concepts=await makeConcepts(product,purpose);
+  const concepts=customPrompt===undefined?await makeConcepts(product,purpose):[{title:"Custom prompt",style:"Custom",hook:"",storyboard:customPrompt.trim(),visual_direction:"",cta:"",customPrompt:customPrompt.trim()}];
   await db.query("update creatorvex.concept_sets set concepts=$1 where id=$2 and shop=$3",[JSON.stringify(concepts),setId,req.shop]);
   res.json({id:setId,product,concepts,purpose});
 });
@@ -289,7 +291,7 @@ app.post("/api/jobs",async(req,res)=>{
   });
   if(existing)return res.json(job);
   let prompt;
-  try{prompt=await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose)}
+  try{prompt=set.concepts[conceptIndex].customPrompt||await makePrompt(set.product,set.concepts[conceptIndex],s,set.purpose)}
   catch{
     await reserve(req.shop,async c=>{
       const updated=await c.query("update creatorvex.jobs set status='failed',error='Prompt generation failed; credits returned',updated_at=now() where id=$1 and shop=$2 and status='submitting'",[job.id,req.shop]);
