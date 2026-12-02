@@ -16,7 +16,7 @@ export const MODELS=[
  {id:"kling4",name:"Kling 4.0",tier:"Advanced",description:"Complex multi-reference creative scenes",path:"kling-video/v4.0/reference-to-video",durations:range(3,30),ratios:["9:16","16:9","1:1","21:9","adaptive"],resolutions:["720p","1080p"],resolution:"720p",audio:false,weight:3,mode:"reference"},
  {id:"seedance25",name:"Seedance 2.5",tier:"Premium",description:"Cinematic reference-guided video with sound",path:"bytedance/seedance-2.5/reference-to-video",durations:range(4,30),ratios:["9:16","1:1","16:9","4:3","3:4","21:9"],resolutions:["480p","720p","1080p"],resolution:"720p",audio:true,weight:4,mode:"reference"}
 ];
-export const PURPOSES=["advertising","showcase"];
+export const PURPOSES=["advertising","showcase","ugc"];
 export function creditsPerSecond(modelId,resolution){
  const mills=rateMills[modelId]?.[resolution];
  if(!Number.isInteger(mills)||mills<=0)throw Error("No verified pricing tier.");
