@@ -69,7 +69,7 @@ async function upload(path, file, meta) {
   if (!r.ok) throw Error(data.error || "Upload failed.");
   return data;
 }
-export function studio(root, p, api, onJob) {
+export function studio(root, p, api, onJob, openPlans) {
   const shell = el("section", null, "recreate-panel"),
     tabs = el("div", null, "admin-tabs"),
     list = el("div", null, "recreate-grid"),
@@ -78,6 +78,7 @@ export function studio(root, p, api, onJob) {
   status.setAttribute("role", "status");
   root.replaceChildren(shell);
   shell.append(el("h2", "Recreate"), tabs, list, config, status);
+  const access = api("recreate/access").catch(() => ({pro:false,available:false}));
   let revision = 0;
   function choose(v) {
     const duration = input("number", "10");
@@ -161,6 +162,7 @@ export function studio(root, p, api, onJob) {
   }
   async function filter(f) {
     const rev = ++revision;
+    shell.querySelector(".library-plan-note")?.remove();
     config.replaceChildren();
     list.replaceChildren();
     status.textContent = "";
@@ -187,18 +189,31 @@ export function studio(root, p, api, onJob) {
     }
     const rows = await api("recreate/library?filter=" + f);
     if (rev !== revision) return;
+    const buttons = [];
     for (const v of rows) {
+      const use = action("Recreate with my product", () => choose(v), status, true);
+      use.disabled = true;
+      buttons.push(use);
       const card = el("article", null, "tile");
       card.append(
         player(v.url),
         el("h3", v.title),
         el("small", Number(v.seconds).toFixed(1) + "s · " + v.category),
         el("p", "Recreated by " + v.stores + " stores"),
-        action("Recreate with my product", () => choose(v), status),
+        use,
       );
       list.append(card);
     }
-    if (!rows.length) list.append(el("p", "No published references yet."));
+    if (!rows.length) {list.append(el("p", "No published references yet."));return;}
+    const plan = await access;
+    if (rev !== revision) return;
+    if (plan.pro) {for (const use of buttons) use.disabled = false;return;}
+    if (!plan.available) {status.textContent = "Shopify could not verify your plan. Reopen Recreate to retry.";return;}
+    const note = el("div", null, "library-plan-note");
+    const badge = el("s-badge", "Pro");
+    note.append(badge, el("span", "Recreate a Featured or Community video with CreatorVex Pro."), action("View plans", openPlans, status, true));
+    list.before(note);
+
   }
   for (const [f, t] of [
     ["featured", "Featured Library"],

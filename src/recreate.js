@@ -211,6 +211,10 @@ export function installRecreate(
     if (!data) return res.sendStatus(404);
     res.end(data.bytes);
   });
+  app.get("/api/recreate/access", async (req, res) => {
+    const plan = await walletPlan(req);
+    res.json({pro: plan.pro === true && plan.available !== false, available: plan.available !== false});
+  });
   app.get("/api/recreate/library", async (req, res) => {
     const sort = req.query.filter || "featured";
     if (!Object.hasOwn(orders, sort)) throw problem(400, "Invalid filter.");
@@ -423,6 +427,10 @@ export function installRecreate(
         [ref],
       );
       if (!mayUse(v, req.shop)) throw problem(404, "Reference unavailable.");
+      if (v.kind !== "private") {
+        if (plan.available === false) throw problem(503, "Shopify plan verification is unavailable. Try again.");
+        if (plan.pro !== true) throw problem(403, "CreatorVex Pro is required to recreate a library video.");
+      }
       const url = new URL(
         v.kind === "private" ? mediaPath(ref) : "/recreate-media/" + ref,
         process.env.SHOPIFY_APP_URL ||

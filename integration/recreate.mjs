@@ -44,12 +44,13 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
     req.shop = req.get("X-Test-Shop");
     next();
   });
+  let plan = {pro:false};
   installRecreate(app, {
     db: wrap(db),
     reserve,
     shopProfile: profile,
     ownerProfile: profile,
-    walletPlan: () => ({ pro: false }),
+    walletPlan: () => plan,
     liveProduct: () => ({
       id: "gid://shopify/Product/1",
       images: ["photo"],
@@ -148,6 +149,12 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   const gen = (shop, changes = {}, status = 202) =>
     request(shop, "/api/recreate/jobs", { ...body, ...changes }, status);
   await gen(a, { expectedCredits: 1 }, 409);
+  assert.deepEqual(await request(a,"/api/recreate/access"),{pro:false,available:true});
+  await gen(a,{pro:true},403);
+  plan = {pro:false,available:false};
+  await gen(a,{},503);
+  assert.equal(calls,0);
+  plan = {pro:true};
   const job = await gen(a);
   await gen(a, {}, 200);
   assert.equal(calls, 1);
@@ -211,6 +218,15 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   assert.deepEqual(await communityEarnings(wrap(db),a),{credits:5,videos:1});
   assert.deepEqual(await communityEarnings(wrap(db),b),{credits:0,videos:0});
   assert.equal((await request(a, lib + "?filter=community")).length, 1);
+  plan = {pro:false};
+  const [shared] = await request(b,lib+"?filter=community");
+  const callsBefore = calls;
+  await gen(b,{referenceId:shared.id,idempotencyKey:randomUUID()},403);
+  assert.equal(calls,callsBefore);
+  assert.equal(await balance(b),460);
+  rejected=false;
+  await gen(a,{referenceId:privateVideo.id,idempotencyKey:randomUUID()});
+  assert.equal(await balance(a),385);
   await db.query("delete from creatorvex.concept_sets where shop=$1", [a]);
   await db.query("delete from creatorvex.shop_accounts where shop=$1", [a]);
   assert.equal((await request(b, lib))[0].stores, 1);
