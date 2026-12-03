@@ -53,7 +53,7 @@ export function installAdminSupport(app,{db,reserve,shopProfile,billingTest}){
    await c.query("insert into creatorvex.support_threads(shop) values($1) on conflict(shop) do update set status='open',updated_at=now()",[shop]);await c.query("insert into creatorvex.support_messages(shop,sender,body) values($1,$2,$3)",[shop,role,msg]);
   });return {ok:true}
  }
- app.get("/api/support",async(req,res)=>{await account(req);res.json(await readThread(req.shop,"merchant"))});
+ app.get("/api/support",async(req,res)=>{res.json(await readThread(req.shop,"merchant"))});
  app.post("/api/support",async(req,res)=>{await account(req);res.json(await send(req.shop,"merchant",req.body?.body))});
  app.post("/api/support/contact",async(req,res)=>{
   const email=normalizeContactEmail(req.body?.email);await account(req);

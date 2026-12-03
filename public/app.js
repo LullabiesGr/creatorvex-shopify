@@ -738,9 +738,9 @@ function renderSupport(root,isAdmin){
  function paint(data){const bottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<60;const newest=data.messages.at(-1)?.id||"";if(newest===lastId&&messages.children.length)return;lastId=newest;messages.replaceChildren();if(!data.messages.length)messages.append(node("p","No messages yet."));for(const m of data.messages){const bubble=node("div",null,"support-message"+(m.sender===(isAdmin?"admin":"merchant")?" own":""));bubble.append(node("span",m.body),node("small",(m.sender==="admin"?"Support":"Merchant")+" · "+new Date(m.created_at).toLocaleString()));messages.append(bubble)}if(bottom||data.messages.length===1)messages.scrollTop=messages.scrollHeight}
  async function refresh(){
   if(!alive()||busy)return;busy=true;const rev=revision;try{
-   if(isAdmin){const r=await api("admin/support");if(!alive()||rev!==revision)return;threads.replaceChildren();if(!r.threads.length)threads.append(node("p","No conversations yet."));for(const t of r.threads){const b=node("button",null,"support-thread");b.type="button";b.setAttribute("aria-pressed",String(selected===t.shop));b.append(node("strong",(t.unread?"● ":"")+(t.store_name||t.shop)),node("small",t.shop+" · "+t.status),node("small",(t.preview|| (t.contact_email?"Email reply requested":"")).slice(0,100)));b.onclick=()=>{selected=t.shop;revision++;lastId="";messages.replaceChildren();title.textContent=t.shop;body.value="";void refresh()};threads.append(b)}if(!selected){form.hidden=true;close.hidden=true;return}}
+   if(isAdmin){const r=await api("admin/support");if(!alive()||rev!==revision)return;threads.replaceChildren();if(!r.threads.length)threads.append(node("p","No conversations yet."));for(const t of r.threads){const b=node("button",null,"support-thread");b.type="button";b.setAttribute("aria-pressed",String(selected===t.shop));b.append(node("strong",(t.unread?"● ":"")+(t.store_name||t.shop)),node("small",t.shop+" · "+t.status),node("small",(t.preview|| (t.contact_email?"Email reply requested":"")).slice(0,100)));b.onclick=()=>{selected=t.shop;revision++;lastId="";messages.replaceChildren();contact.replaceChildren();contact.hidden=true;title.textContent=t.shop;body.value="";void refresh()};threads.append(b)}if(!selected){form.hidden=true;close.hidden=true;return}}
    form.hidden=false;close.hidden=!isAdmin;
-   const data=await api(isAdmin?"admin/support/thread?shop="+encodeURIComponent(selected):"support");if(!alive()||rev!==revision)return;paint(data);contact.replaceChildren();contact.hidden=!data.contactEmail;if(data.contactEmail){const mail=node("a","Reply by email");mail.href="mailto:"+encodeURIComponent(data.contactEmail)+"?subject="+encodeURIComponent("CreatorVex Support");contact.append(node("strong","Email reply requested"),node("span",data.contactEmail),mail)}status.textContent=data.status==="closed"?"Conversation closed. Sending a message reopens it.":"";if(isAdmin)close.disabled=data.status==="closed";else void updateSupportUnread()
+   const data=await api(isAdmin?"admin/support/thread?shop="+encodeURIComponent(selected):"support");if(!alive()||rev!==revision)return;paint(data);contact.replaceChildren();contact.hidden=!data.contactEmail;if(data.contactEmail){const mail=node("a","Reply by email");mail.href="mailto:"+data.contactEmail.split("@").map(encodeURIComponent).join("@")+"?subject="+encodeURIComponent("CreatorVex Support");contact.append(node("strong","Email reply requested"),node("span",data.contactEmail),mail)}status.textContent=data.status==="closed"?"Conversation closed. Sending a message reopens it.":"";if(isAdmin)close.disabled=data.status==="closed";else void updateSupportUnread()
   }catch(e){if(alive())status.textContent=e.message}finally{busy=false;if(alive()){clearTimeout(supportTimer);supportTimer=setTimeout(refresh,4000)}}
  }
  form.onsubmit=async e=>{e.preventDefault();if(sending||!body.value.trim()||isAdmin&&!selected)return;sending=true;send.disabled=true;const value=body.value,shop=selected;try{await api(isAdmin?"admin/support/thread":"support",{body:value,...(isAdmin?{shop}:{})});if(selected===shop&&body.value===value)body.value="";await refresh()}catch(e){status.textContent=e.message}finally{sending=false;send.disabled=false}};
@@ -751,7 +751,7 @@ void checkOwnerNav();void updateSupportUnread();setInterval(()=>{if(!document.hi
 
 function mountSupportWidget(){
  const panel=$("supportWidget"),toggle=$("supportBubble"),messages=$("supportWidgetMessages"),form=$("supportWidgetForm"),body=$("supportWidgetBody"),email=$("supportEmail"),emailForm=$("supportEmailForm"),emailStatus=$("supportEmailStatus"),status=$("supportWidgetStatus");
- let timer=null,loadingThread=false,sending=false,savingEmail=false,contactLoaded=false,emailDirty=false,lastSignature=null,revision=0;
+ let timer=null,loadingThread=false,sending=false,savingEmail=false,emailDirty=false,lastSignature=null,revision=0;
  const welcome="Hi! Welcome to CreatorVex. A member of our team will be with you as soon as possible. If you'd prefer a reply by email, leave your email address below. How can we help?";
  function paint(rows){
   const key=rows.map(m=>m.id).join(",");if(key===lastSignature)return;lastSignature=key;
@@ -764,7 +764,7 @@ function mountSupportWidget(){
  async function refresh(){
   if(panel.hidden||loadingThread)return;loadingThread=true;const rev=revision;clearTimeout(timer);
   try{const data=await api("support");if(panel.hidden||rev!==revision)return;
-   paint(data.messages);if(!emailDirty&&!savingEmail){email.value=data.contactEmail||"";contactLoaded=true;emailStatus.textContent=data.contactEmail?"Saved. Our team can reply to this address.":"Leave an email if you'd like us to reply there."}
+   paint(data.messages);if(!emailDirty&&!savingEmail){email.value=data.contactEmail||"";emailStatus.textContent=data.contactEmail?"Saved. Our team can reply to this address.":"Leave an email if you'd like us to reply there."}
    if(data.status==="closed")status.textContent="Conversation closed. Send a message to reopen it.";else if(!sending)status.textContent="";
    void updateSupportUnread();
   }catch(e){if(!panel.hidden&&rev===revision)status.textContent=e.message}
@@ -772,14 +772,14 @@ function mountSupportWidget(){
  }
  function show(open){
   if(open===!panel.hidden)return;revision++;panel.hidden=!open;toggle.setAttribute("aria-expanded",String(open));toggle.setAttribute("aria-label",open?"Minimize support chat":"Open support chat");
-  if(open){paint([]);lastSignature=null;void refresh();body.focus({preventScroll:true})}
+  if(open){if(lastSignature===null)paint([]);void refresh();body.focus({preventScroll:true})}
   else{clearTimeout(timer);toggle.focus({preventScroll:true});void updateSupportUnread()}
  }
  toggle.onclick=()=>show(panel.hidden);$("supportMinimize").onclick=()=>show(false);
  panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();show(false)}});
  email.oninput=()=>{emailDirty=true;emailStatus.textContent="Save to update your reply email."};
  emailForm.onsubmit=async e=>{e.preventDefault();if(savingEmail)return;savingEmail=true;const save=emailForm.querySelector("button"),value=email.value.trim();save.disabled=true;
-  try{const result=await api("support/contact",{email:value});if(email.value.trim()===value){email.value=result.contactEmail||"";emailDirty=false;contactLoaded=true;emailStatus.textContent=result.contactEmail?"Saved. Our team can reply to this address.":"Email removed. You can still chat here."}void refresh()}
+  try{const result=await api("support/contact",{email:value});if(email.value.trim()===value){email.value=result.contactEmail||"";emailDirty=false;emailStatus.textContent=result.contactEmail?"Saved. Our team can reply to this address.":"Email removed. You can still chat here."}void refresh()}
   catch(e){emailStatus.textContent=e.message}finally{savingEmail=false;save.disabled=false}
  };
  form.onsubmit=async e=>{e.preventDefault();if(sending||!body.value.trim())return;sending=true;const send=form.querySelector("button"),value=body.value;send.disabled=true;status.textContent="Sending…";
