@@ -690,7 +690,7 @@ async function openAnalytics(){
 
 function renderSavedPreviewCards(root,rows){
  root.replaceChildren();
-   for(const p of rows{
+   for(const p of rows){
     const card=node("article",null,"tile saved-preview-card"),img=node("img");img.src=p.reference_url;img.alt=p.product_title||"Saved preview";img.loading="lazy";
     card.append(img,node("h3",p.product_title||"Scene preview"),node("p",p.concept_title||"Saved AI image"),node("small",new Date(p.created_at).toLocaleString()));
     if(p.direction)card.append(node("small",p.direction));
