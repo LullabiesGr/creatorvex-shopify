@@ -321,6 +321,34 @@ app.post("/api/concepts",async(req,res)=>{
 });
 installQuality(app,db);
 const publicJob="id,status,video_url,error,created_at,updated_at,concept_index,model_id,duration,aspect_ratio,resolution,publish_status,publish_error";
+app.post("/api/creations/reuse",async(req,res)=>{
+ const {kind,id}=req.body||{};
+ if(!["video","image"].includes(kind)||typeof id!=="string"||!uuid.test(id))throw fail(400,"Invalid creation.");
+ const query=kind==="video"
+  ?"select c.id,c.product,c.purpose,c.concepts,j.concept_index,j.model_id,j.duration,j.aspect_ratio,j.resolution from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id and c.shop=j.shop where j.id=$1 and j.shop=$2 and j.status='completed' and j.video_url is not null"
+  :"select c.id,c.product,c.purpose,c.concepts,p.concept_index,p.id as preview_id from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.id=$1 and p.shop=$2 and p.status='completed' and p.image_bytes is not null";
+ const {rows:[source]}=await db.query(query,[id,req.shop]);
+ if(!source||!source.concepts?.[source.concept_index]||!PURPOSES.includes(source.purpose))throw fail(404,"Creation unavailable.");
+ const {product:live}=await admin(req,"query($id:ID!){product(id:$id){id}}",{id:source.product.id});
+ if(!live)throw fail(404,"The original product is no longer available.");
+ // Reuse the saved concept and exact existing preview; no duplicate assets, credits or AI requests.
+ // Refresh expired creator signatures in the original set under the wallet transaction lock.
+ const set=await reserve(req.shop,async c=>{
+  const {rows:[row]}=await c.query("select id,product,purpose,concepts from creatorvex.concept_sets where id=$1 and shop=$2 for update",[source.id,req.shop]);
+  if(!row||!row.concepts?.[source.concept_index])throw fail(404,"Original concept unavailable.");
+  if(row.purpose==="ugc"){
+   try{await assertCreatorCurrent(c,req.shop,row.product.creator)}
+   catch{
+    const avatar=await resolveCreator(c,req.shop,row.product.creator?.id);
+    row.product={...row.product,creator:{...row.product.creator,image_url:avatar.image_url}};
+    await assertCreatorCurrent(c,req.shop,row.product.creator);
+    await c.query("update creatorvex.concept_sets set product=$3 where id=$1 and shop=$2",[row.id,req.shop,JSON.stringify(row.product)]);
+   }
+  }
+  return row;
+ });
+ res.json({...set,conceptIndex:source.concept_index,previewId:source.preview_id||null,videoSettings:kind==="video"?{modelId:source.model_id,duration:source.duration,aspectRatio:source.aspect_ratio,resolution:source.resolution}:null});
+});
 app.get("/api/creation-products",async(req,res)=>{
  const {page,offset,search}=libraryQuery(req.query);
  const {rows}=await db.query(productDirectorySql,[req.shop,search,PAGE_SIZE+1,offset]);

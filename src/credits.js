@@ -32,7 +32,7 @@ export async function refundBeforeSubmission(c,shop,jobId){
  if(result.rowCount){
   const row=result.rows[0],permanent=row.delta-row.pro_credits;
   if(permanent)await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",[shop,permanent]);
-  if(row.pro_credits)await c.query("update creatorvex.pro_credit_grants set remaining=least(100,remaining+$2) where id=$1 and shop=$3 and period_end>now() and revoked_at is null",[row.pro_grant_id,row.pro_credits,shop]);
+  if(row.pro_credits)await c.query("update creatorvex.pro_credit_grants set remaining=least(allocated_credits,remaining+$2) where id=$1 and shop=$3 and period_end>now() and revoked_at is null",[row.pro_grant_id,row.pro_credits,shop]);
  }
  return Boolean(result.rowCount);
 }
