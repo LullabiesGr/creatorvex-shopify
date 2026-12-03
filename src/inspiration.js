@@ -9,8 +9,8 @@ export function videoMeta(title,category){
  if(typeof title!=="string"||!title.trim()||title.trim().length>80||!["ugc","advertising","showcase"].includes(category))throw fail(400,"Enter a title and choose a video category.");
  return {title:title.trim(),category};
 }
-export function validateMp4(bytes){
- if(!Buffer.isBuffer(bytes)||bytes.length<12||bytes.length>MAX_VIDEO_BYTES||bytes.toString("ascii",4,8)!=="ftyp")throw fail(400,"Choose an MP4 video up to 15 MiB.");
+export function validateMp4(bytes,maxBytes=MAX_VIDEO_BYTES){
+ if(!Buffer.isBuffer(bytes)||bytes.length<12||bytes.length>maxBytes||bytes.toString("ascii",4,8)!=="ftyp")throw fail(400,"Choose an MP4 video up to 15 MiB.");
  // Require both media and movie metadata. This is format validation, not a codec guarantee.
  let i=0,moov=false,mdat=false;
  while(i+8<=bytes.length){
@@ -38,15 +38,15 @@ export function trustedVideoUrl(value){
  if(u.protocol!=="https:"||u.username||u.password||u.port||!["d3u0tzju9qaucj.cloudfront.net","cdn.shopify.com"].includes(u.hostname))throw fail(400,"This source cannot be imported directly. Download and upload its MP4 instead.");
  return u;
 }
-async function downloadVideo(value){
+export async function downloadVideo(value,maxBytes=MAX_VIDEO_BYTES){
  const u=trustedVideoUrl(value);let r;
  try{r=await fetch(u,{redirect:"error",signal:AbortSignal.timeout(25000)})}catch{throw fail(422,"Video source unavailable. Download and upload the MP4 instead.")}
  if(!r.ok||!r.body)throw fail(422,"Video source unavailable. Download and upload the MP4 instead.");
- if(!["video/mp4","application/octet-stream"].includes((r.headers.get("content-type")||"").split(";")[0])||Number(r.headers.get("content-length"))>MAX_VIDEO_BYTES){await r.body.cancel();throw fail(422,"Source must be MP4 and no larger than 15 MiB.")}
+ if(!["video/mp4","application/octet-stream"].includes((r.headers.get("content-type")||"").split(";")[0])||Number(r.headers.get("content-length"))>maxBytes){await r.body.cancel();throw fail(422,"Source must be MP4 and no larger than 15 MiB.")}
  const reader=r.body.getReader(),chunks=[];let size=0;
- try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>MAX_VIDEO_BYTES)throw fail(413,"Video exceeds 15 MiB. Compress and upload it.");chunks.push(value)}}
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>maxBytes)throw fail(413,"Video exceeds 15 MiB. Compress and upload it.");chunks.push(value)}}
  finally{await reader.cancel().catch(()=>{})}
- return validateMp4(Buffer.concat(chunks,size));
+ return validateMp4(Buffer.concat(chunks,size),maxBytes);
 }
 const fields="id,title,category,active,position,source_job_id,created_at,octet_length(video_bytes) as size";
 const publicFields="id,title,category";

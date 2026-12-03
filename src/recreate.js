@@ -1,0 +1,515 @@
+import express from "express";
+import { createHash } from "node:crypto";
+import {
+  ensureAccount,
+  debitCredits,
+  refundBeforeSubmission,
+} from "./credits.js";
+import { syncMonthlyCredits } from "./monthly-credits.js";
+import { OWNER_SHOP, isOwner } from "./admin-support.js";
+import {
+  downloadVideo,
+  MAX_VIDEO_BYTES,
+  parseVideoRange,
+} from "./inspiration.js";
+import {
+  price,
+  reward,
+  inspectVideo,
+  IMPORT_LIMIT,
+  mediaPath,
+  validSignature,
+  problem,
+  ratios,
+} from "./recreate-media.js";
+import { HF_MODEL, normalizeStatus } from "./providers.js";
+
+const videos = "creatorvex.recreate_videos",
+  events = "creatorvex.recreate_usage";
+const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+function id(value) {
+  if (typeof value !== "string" || !uuid.test(value))
+    throw problem(400, "Invalid selection.");
+  return value;
+}
+function label(value, max) {
+  if (typeof value !== "string" || !value.trim() || value.trim().length > max)
+    throw problem(400, "Invalid title, category or direction.");
+  return value.trim();
+}
+const metadata = (b) => [
+  label(b.title, 100),
+  label(b.category, 60),
+  b.direction ? label(b.direction, 2000) : "",
+];
+function uploadMetadata(req) {
+  try {
+    return JSON.parse(decodeURIComponent(req.get("X-Recreate-Metadata") || ""));
+  } catch {
+    throw problem(400, "Missing video metadata.");
+  }
+}
+const amountSql =
+  "greatest(0,-coalesce((select sum(l.delta) from creatorvex.credit_ledger l where l.shop=j.shop and l.job_id=j.id and l.kind in ('generation','refund')),0))::int";
+const stats =
+  " left join lateral (select count(distinct u.shop)::int as stores,count(*)::int as generations,count(distinct u.shop) filter(where u.created_at>=now()-interval '7 days')::int as trending from " +
+  events +
+  " u where u.video_id=v.id) stats on true ";
+const fields =
+  "v.id,v.title,v.category,v.kind,v.seconds,v.status,v.position,stores,generations";
+const orders = {
+  featured: "v.position,v.created_at desc",
+  community: "v.created_at desc",
+  trending: "trending desc,stores desc,v.created_at desc",
+  most: "stores desc,generations desc,v.created_at desc",
+  newest: "v.created_at desc",
+};
+export function mayUse(row, shop) {
+  return (
+    row &&
+    (row.status === "published" ||
+      (row.kind === "private" && row.shop === shop))
+  );
+}
+export function inputFor(product, videoUrl, b, direction) {
+  return {
+    prompt: [
+      "Use the video reference for shot order, camera motion, timing, transitions, lighting and composition. Adapt its scenes to the product shown in the supplied images. Preserve the exact silhouette, geometry, packaging, logo, label artwork and colors of that product across every shot. Replace the original product entirely. Exclude the source brand, text overlays and watermarks.",
+      direction,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    image_urls: product.images,
+    video_urls: [videoUrl],
+    duration: b.duration,
+    resolution: b.resolution,
+    aspect_ratio: b.aspectRatio,
+    output_format: "mp4",
+    generate_audio: true,
+  };
+}
+export function installRecreate(
+  app,
+  { db, reserve, shopProfile, ownerProfile, walletPlan, liveProduct },
+) {
+  const owner = async (req, res, next) => {
+    if (req.shop !== OWNER_SHOP || !isOwner(req.shop, await ownerProfile(req)))
+      throw problem(403, "Owner access required.");
+    next();
+  };
+  const raw = express.raw({ type: "video/mp4", limit: MAX_VIDEO_BYTES });
+  async function source(c, shop, jobId) {
+    const {
+      rows: [j],
+    } = await c.query(
+      "select j.id,j.video_url,j.duration," +
+        amountSql +
+        " as spent from creatorvex.jobs j where j.id=$1 and j.shop=$2 and j.status='completed' and j.video_url is not null",
+      [id(jobId), shop],
+    );
+    if (!j) throw problem(404, "Completed video unavailable.");
+    return j;
+  }
+  async function save(req, kind, bytes, jobId = null) {
+    const seconds = await inspectVideo(bytes),
+      digest = createHash("sha256").update(bytes).digest("hex");
+    const [title, category, direction] =
+      kind === "private"
+        ? ["Private upload", "Upload", ""]
+        : metadata(
+            kind === "featured" && !jobId ? uploadMetadata(req) : req.body,
+          );
+    const profile = await shopProfile(req);
+    return reserve(req.shop, async (c) => {
+      await ensureAccount(c, req.shop, profile);
+      if (jobId) await source(c, req.shop, jobId);
+      if (kind === "private") {
+        await c.query(
+          "delete from " +
+            videos +
+            " where kind='private' and shop=$1 and created_at<now()-interval '2 days'",
+          [req.shop],
+        );
+        const {
+          rows: [quota],
+        } = await c.query(
+          "select count(*)::int as n from " +
+            videos +
+            " where shop=$1 and kind='private'",
+          [req.shop],
+        );
+        if (quota.n >= 30)
+          throw problem(
+            429,
+            "Private reference storage is full. Upload again in two days.",
+          );
+      }
+      const {
+        rows: [item],
+      } = await c.query(
+        "insert into " +
+          videos +
+          "(shop,kind,status,title,category,direction,source_job_id,consent_at,digest,media,seconds) values($1,$2,$3,$4,$5,$6,$7,case when $2='community' then now() end,$8,$9,$10) on conflict do nothing returning id",
+        [
+          req.shop,
+          kind,
+          { private: "private", featured: "published", community: "pending" }[
+            kind
+          ],
+          title,
+          category,
+          kind === "featured" ? direction : "",
+          jobId,
+          digest,
+          bytes,
+          seconds,
+        ],
+      );
+      if (!item) throw problem(409, "This video has already been submitted.");
+      return { ...item, url: mediaPath(item.id), seconds };
+    });
+  }
+  app.get("/recreate-media/:id", async (req, res) => {
+    const key = id(req.params.id),
+      signed = validSignature(key, req.query);
+    const access = "id=$1 and media is not null and (status='published' or $2)";
+    const {
+      rows: [r],
+    } = await db.query(
+      "select octet_length(media) as size from " + videos + " where " + access,
+      [key, signed],
+    );
+    if (!r) return res.sendStatus(404);
+    const range = parseVideoRange(req.get("Range"), r.size);
+    if (range === false)
+      return res
+        .status(416)
+        .set("Content-Range", "bytes */" + r.size)
+        .end();
+    const start = range?.start ?? 0,
+      end = range?.end ?? r.size - 1;
+    res.set({
+      "Content-Type": "video/mp4",
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(end - start + 1),
+      "Cache-Control": "private, no-store",
+    });
+    if (range)
+      res
+        .status(206)
+        .set("Content-Range", "bytes " + start + "-" + end + "/" + r.size);
+    if (req.method === "HEAD") return res.end();
+    const {
+      rows: [data],
+    } = await db.query(
+      "select substring(media from $3::int for $4::int) as bytes from " +
+        videos +
+        " where " +
+        access,
+      [key, signed, start + 1, end - start + 1],
+    );
+    if (!data) return res.sendStatus(404);
+    res.end(data.bytes);
+  });
+  app.get("/api/recreate/library", async (req, res) => {
+    const sort = req.query.filter || "featured";
+    if (!Object.hasOwn(orders, sort)) throw problem(400, "Invalid filter.");
+    const { rows } = await db.query(
+      "select " +
+        fields +
+        " from " +
+        videos +
+        " v " +
+        stats +
+        " where status='published' and ($1::text is null or kind=$1) order by " +
+        orders[sort] +
+        ",v.id",
+      [["featured", "community"].includes(sort) ? sort : null],
+    );
+    res.json(rows.map((r) => ({ ...r, url: "/recreate-media/" + r.id })));
+  });
+  app.post("/api/recreate/upload", raw, async (req, res) => {
+    if (req.query.rights !== "yes")
+      throw problem(400, "Confirm your rights to use this video.");
+    res.status(201).json(await save(req, "private", req.body));
+  });
+  app.get("/api/recreate/community/:job", async (req, res) => {
+    const j = await source(db, req.shop, req.params.job);
+    const {
+      rows: [v],
+    } = await db.query(
+      "select status,rewarded from " +
+        videos +
+        " where shop=$1 and source_job_id=$2 and kind='community'",
+      [req.shop, j.id],
+    );
+    res.json({ reward: v?.rewarded ? 0 : reward(j.duration, j.spent), ...v });
+  });
+  app.post("/api/recreate/community/:job", async (req, res) => {
+    const j = await source(db, req.shop, req.params.job);
+    if (req.body.action === "withdraw") {
+      await db.query(
+        "update " +
+          videos +
+          " set status='withdrawn' where shop=$1 and source_job_id=$2 and kind='community' and status in ('published','pending','disabled')",
+        [req.shop, j.id],
+      );
+      return res.json({ ok: true });
+    }
+    if (req.body.consent !== true)
+      throw problem(400, "Publication requires explicit consent.");
+    const restored = await db.query(
+      "update " +
+        videos +
+        " set status='pending',consent_at=now() where source_job_id=$1 and shop=$2 and status='withdrawn' returning id",
+      [j.id, req.shop],
+    );
+    if (restored.rowCount) return res.json({ status: "pending" });
+    await save(
+      req,
+      "community",
+      await downloadVideo(j.video_url, IMPORT_LIMIT),
+      j.id,
+    );
+    res.status(201).json({ status: "pending" });
+  });
+  app.use("/api/admin/recreate", owner);
+  app.get("/api/admin/recreate", async (req, res) => {
+    const { rows } = await db.query(
+      "select " +
+        fields +
+        ",v.rewarded,case when v.kind='community' and v.rewarded=0 then least(j.duration/2,(" +
+        amountSql +
+        ")/5) else 0 end as reward from " +
+        videos +
+        " v left join creatorvex.jobs j on j.id=v.source_job_id " +
+        stats +
+        " where v.kind<>'private' and v.status<>'deleted' order by (v.status='pending') desc,position,v.created_at desc",
+    );
+    res.json(rows.map((r) => ({ ...r, url: mediaPath(r.id) })));
+  });
+  app.post("/api/admin/recreate/upload", raw, async (req, res) =>
+    res.status(201).json(await save(req, "featured", req.body)),
+  );
+  app.post("/api/admin/recreate/import", async (req, res) => {
+    const j = await source(db, req.shop, req.body.jobId);
+    res
+      .status(201)
+      .json(
+        await save(
+          req,
+          "featured",
+          await downloadVideo(j.video_url, IMPORT_LIMIT),
+          j.id,
+        ),
+      );
+  });
+  app.post("/api/admin/recreate/manage", async (req, res) => {
+    const key = id(req.body.id),
+      action = req.body.action;
+    await reserve(req.shop, async (c) => {
+      const {
+        rows: [v],
+      } = await c.query(
+        "select kind,status,shop,source_job_id from " +
+          videos +
+          " where id=$1 and kind<>'private' and status<>'deleted' for update",
+        [key],
+      );
+      if (!v) throw problem(404, "Reference unavailable.");
+      if (action === "approve" && v.status === "published") return;
+      if (
+        action === "approve" &&
+        v.kind === "community" &&
+        v.status === "pending"
+      ) {
+        const j = await source(c, v.shop, v.source_job_id),
+          n = reward(j.duration, j.spent);
+        if (n) {
+          const l = await c.query(
+            "insert into creatorvex.credit_ledger(shop,job_id,kind,delta) values($1,$2,'community_reward',$3) on conflict do nothing returning id",
+            [v.shop, j.id, n],
+          );
+          if (l.rowCount) {
+            await c.query(
+              "update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",
+              [v.shop, n],
+            );
+            await c.query("update " + videos + " set rewarded=$2 where id=$1", [
+              key,
+              n,
+            ]);
+          }
+        }
+        await c.query(
+          "update " + videos + " set status='published' where id=$1",
+          [key],
+        );
+        return;
+      }
+      if (action === "edit" && v.kind === "featured") {
+        await c.query(
+          "update " +
+            videos +
+            " set title=$2,category=$3,direction=coalesce($4,direction) where id=$1",
+          [
+            key,
+            ...metadata(req.body).slice(0, 2),
+            req.body.direction === undefined ? null : metadata(req.body)[2],
+          ],
+        );
+        return;
+      }
+      if (action === "position" && Number.isInteger(req.body.position)) {
+        await c.query("update " + videos + " set position=$2 where id=$1", [
+          key,
+          req.body.position,
+        ]);
+        return;
+      }
+      const status =
+        action === "disable" && v.status === "published"
+          ? "disabled"
+          : action === "enable" && v.status === "disabled"
+            ? "published"
+            : action === "reject" && v.status === "pending"
+              ? "rejected"
+              : action === "delete"
+                ? "deleted"
+                : null;
+      if (!status) throw problem(409, "Action unavailable for this reference.");
+      await c.query(
+        "update " +
+          videos +
+          " set status=$2,media=case when $2='deleted' then null else media end where id=$1",
+        [key, status],
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/recreate/jobs", async (req, res) => {
+    const b = req.body,
+      key = id(b.idempotencyKey),
+      ref = id(b.referenceId),
+      credits = price(b.duration, b.resolution);
+    if (!ratios.includes(b.aspectRatio) || b.expectedCredits !== credits)
+      throw problem(409, "Check the settings and credit price.");
+    const product = await liveProduct(req, b.productId);
+    if (
+      !product.images.length ||
+      JSON.stringify(product.images) !== JSON.stringify(b.images)
+    )
+      throw problem(409, "Product photos changed. Select the product again.");
+    const profile = await shopProfile(req),
+      plan = await walletPlan(req);
+    const result = await reserve(req.shop, async (c) => {
+      const {
+        rows: [prior],
+      } = await c.query(
+        "select id,model_id from creatorvex.jobs where shop=$1 and idempotency_key=$2",
+        [req.shop, key],
+      );
+      if (prior) {
+        if (prior.model_id !== "recreate")
+          throw problem(409, "Request key already used.");
+        return { id: prior.id };
+      }
+      const {
+        rows: [v],
+      } = await c.query(
+        "select id,title,kind,status,shop,direction from " +
+          videos +
+          " where id=$1",
+        [ref],
+      );
+      if (!mayUse(v, req.shop)) throw problem(404, "Reference unavailable.");
+      const url = new URL(
+        v.kind === "private" ? mediaPath(ref) : "/recreate-media/" + ref,
+        process.env.SHOPIFY_APP_URL ||
+          "https://creatorvex-shopify.onrender.com",
+      );
+      const payload = inputFor(product, url.href, b, v.direction);
+      await ensureAccount(c, req.shop, profile);
+      await syncMonthlyCredits(c, req.shop, plan);
+      const {
+        rows: [set],
+      } = await c.query(
+        "insert into creatorvex.concept_sets(shop,product,concepts,purpose) values($1,$2,$3,'recreate') returning id",
+        [
+          req.shop,
+          JSON.stringify(product),
+          JSON.stringify([{ title: v.title }]),
+        ],
+      );
+      const {
+        rows: [j],
+      } = await c.query(
+        "insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,0,$3,'submitting','recreate',$4,$5,$6) returning id",
+        [req.shop, set.id, key, b.duration, b.aspectRatio, b.resolution],
+      );
+      await debitCredits(c, req.shop, j.id, credits, {
+        allowMonthly: plan.available !== false && plan.pro,
+      });
+      return { id: j.id, payload };
+    });
+    if (!result.payload) return res.json({ id: result.id });
+    let response, data;
+    try {
+      response = await fetch("https://api.higgsfield.ai/" + HF_MODEL, {
+        method: "POST",
+        headers: {
+          Authorization: "Key " + process.env.HF_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(result.payload),
+        redirect: "error",
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!response.ok) throw Error();
+      data = await response.json();
+      if (!data.request_id || typeof data.request_id !== "string")
+        throw Error();
+    } catch {
+      const rejected = [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(
+        response?.status,
+      );
+      await reserve(req.shop, async (c) => {
+        await c.query(
+          "update creatorvex.jobs set status=$2,error=$3,updated_at=now() where id=$1",
+          [
+            result.id,
+            rejected ? "failed" : "submission_unknown",
+            rejected
+              ? "Provider rejected the request. Credits returned."
+              : "Submission could not be confirmed. Contact support.",
+          ],
+        );
+        if (rejected) await refundBeforeSubmission(c, req.shop, result.id);
+      });
+      return res.json({ id: result.id });
+    }
+    const state = normalizeStatus(data) || { status: "queued" };
+    await reserve(req.shop, async (c) => {
+      await c.query(
+        "update creatorvex.jobs set provider_id=$2,status=$3,video_url=$4,error=$5,updated_at=now() where id=$1",
+        [
+          result.id,
+          data.request_id,
+          state.status,
+          state.video_url,
+          state.error,
+        ],
+      );
+      if (!["failed", "nsfw", "canceled"].includes(state.status))
+        await c.query(
+          "insert into " +
+            events +
+            "(job_id,video_id,shop) select $1,id,$3 from " +
+            videos +
+            " where id=$2 and kind<>'private' on conflict do nothing",
+          [result.id, ref, req.shop],
+        );
+    });
+    res.status(202).json({ id: result.id });
+  });
+}

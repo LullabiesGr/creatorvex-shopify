@@ -1,3 +1,4 @@
+import {studio as recreateStudio,community as recreateCommunity,libraryAdmin} from "./recreate.js";
 import {referencePlan,referenceLabel,originalReferences,referenceCapacity,previewSelection} from "./reference-plan.js";
 import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
@@ -85,6 +86,9 @@ function choosePurpose(p){
  const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),modeExample(kind),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
  $("concepts").replaceChildren(make("Cinematic Ads","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
  const ugc=node("article",null,"tile");ugc.append(node("h3","UGC Video"),node("p","Choose a reusable AI creator to present your product."),modeExample("ugc"),button("Choose AI creator",()=>mountUgc(p)));$("concepts").append(ugc);
+ const recreate=node("article",null,"tile");recreate.append(node("h3","Recreate"),node("p","Use a reference video to create a new ad with your product."),button("Choose Recreate",()=>{
+  const current=++epoch;recreateStudio($("concepts"),p,api,async id=>{if(current!==epoch)return;show("videoSection");$("videoResult").replaceChildren(loading("Preparing your video…"));await refreshCredits();await poll(id,current)});
+ }));$("concepts").append(recreate);
  const custom=node("article",null,"tile");const field=node("s-text-area");field.setAttribute("label","Your video prompt");field.setAttribute("max-length","2000");field.setAttribute("placeholder","Describe the scene, camera movement, lighting and product action…");const mode=node("s-select");mode.setAttribute("label","Video purpose");for(const [v,t] of [["advertising","Advertising video"],["showcase","Product showcase"]]){const o=node("s-option",t);o.value=v;mode.append(o)}mode.value="advertising";custom.append(node("h3","Write your own prompt"),node("p","Use your own instructions instead of AI-generated concepts. Your product photos remain the reference."),mode,field,button("Continue with custom prompt",()=>{const value=String(field.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}purpose=mode.value||"advertising";concepts(p,value)}));$("concepts").append(custom);
 }
 async function concepts(p,customPrompt,creator){
@@ -236,13 +240,14 @@ function videoCard(job){
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
  if(job.status==="completed"&&job.video_url){
+ recreateCommunity(card,job,api);
  card.append(qualityPanel(job));
  const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");
  const actions=node("div");actions.style.cssText="display:flex;flex-wrap:wrap;gap:8px";
  const gallery=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,gallery,info));
  gallery.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);
  const showcase=button("Add to Showcase",()=>openShowcase(job,card),"secondary");
- actions.append(reuseButton("video",job.id,card),gallery,showcase);card.append(info,actions);
+ if(job.model_id!=="recreate")actions.append(reuseButton("video",job.id,card));actions.append(gallery,showcase);card.append(info,actions);
  const preview=node("div",null,"publish-placement-grid");
  for(const mode of ["gallery","showcase"]){
   const tile=node("div",null,"publish-placement-tile");const label=node("strong",mode==="gallery"?"Product gallery":"Video Showcase");
@@ -762,7 +767,7 @@ async function openAdmin(){
  const current=++epoch,root=$("adminContent");$("adminPage").hidden=false;root.replaceChildren(loading("Verifying owner access…"));
  try{const access=await api("admin/access");if(current!==epoch)return;if(!access.admin){root.replaceChildren(node("p","Owner access required."));return}
   const head=node("div",null,"heading");head.append(node("h2","CreatorVex Admin"),node("span","Afterwin only","pill"));
-  const tabs=node("div",null,"admin-tabs"),content=node("div");const promos=button("Discount codes",()=>renderPromos(content),"secondary"),support=button("Support inbox",()=>renderSupport(content,true),"secondary"),inspiration=button("Inspiration Showcase",()=>renderInspirationAdmin(content),"secondary");tabs.append(promos,support,inspiration);root.replaceChildren(head,tabs,content);renderPromos(content);
+  const tabs=node("div",null,"admin-tabs"),content=node("div");const promos=button("Discount codes",()=>renderPromos(content),"secondary"),support=button("Support inbox",()=>renderSupport(content,true),"secondary"),inspiration=button("Inspiration Showcase",()=>renderInspirationAdmin(content),"secondary");tabs.append(promos,support,inspiration,button("Recreate Library",()=>libraryAdmin(content,api),"secondary"));root.replaceChildren(head,tabs,content);renderPromos(content);
  }catch(e){if(current===epoch)root.replaceChildren(node("p",e.message))}
 }
 async function renderPromos(root){

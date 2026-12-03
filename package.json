@@ -9,9 +9,10 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
-    "check": "node --check src/server.js && node --check src/providers.js && node --check public/app.js && node --check src/showcase.js && node --check src/credits.js && node --check src/models.js && node --check src/billing.js && node --check extensions/creatorvex-showcase/assets/showcase.js && node --check src/creators.js && node --check scripts/add-default-creator.js && node --check public/creator-options.js && node --check public/ugc-selection.js && node --check src/previews.js && node --check src/analytics.js && node --check public/reference-plan.js && node --check src/landing.js && node --check public/landing.js && node --check src/settings-preview.js && node --check src/quality.js && node --check src/image-publishing.js && node --check src/admin-support.js && node --check src/creation-library.js && node --check src/monthly-credits.js && node --check src/concept-diversity.js && node --check src/inspiration.js",
+    "check": "node --check src/server.js && node --check src/providers.js && node --check public/app.js && node --check src/showcase.js && node --check src/credits.js && node --check src/models.js && node --check src/billing.js && node --check extensions/creatorvex-showcase/assets/showcase.js && node --check src/creators.js && node --check scripts/add-default-creator.js && node --check public/creator-options.js && node --check public/ugc-selection.js && node --check src/previews.js && node --check src/analytics.js && node --check public/reference-plan.js && node --check src/landing.js && node --check public/landing.js && node --check src/settings-preview.js && node --check src/quality.js && node --check src/image-publishing.js && node --check src/admin-support.js && node --check src/creation-library.js && node --check src/monthly-credits.js && node --check src/concept-diversity.js && node --check src/inspiration.js && node --check src/recreate.js && node --check src/recreate-media.js && node --check public/recreate.js",
     "test": "node --test",
-    "creator:add-default": "node --env-file-if-exists=.env scripts/add-default-creator.js"
+    "creator:add-default": "node --env-file-if-exists=.env scripts/add-default-creator.js",
+    "test:recreate": "node --test integration/recreate.mjs"
   },
   "dependencies": {
     "express": "5.1.0",
@@ -20,5 +21,8 @@
   },
   "optionalDependencies": {
     "ffmpeg-static": "5.2.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.15"
   }
 }

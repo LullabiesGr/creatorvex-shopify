@@ -1,0 +1,453 @@
+const el = (tag, text, cls) => {
+  const n = document.createElement(tag);
+  if (text != null) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+};
+const field = (s, n) => {
+  const l = el("label", null, "admin-field");
+  l.append(el("span", s), n);
+  return l;
+};
+function input(type, value = "") {
+  const n = el("input");
+  n.type = type;
+  if (type !== "file") n.value = value;
+  else n.accept = "video/mp4";
+  return n;
+}
+function select(items) {
+  const n = el("select");
+  for (const [v, t] of items) {
+    const o = el("option", t);
+    o.value = v;
+    n.append(o);
+  }
+  return n;
+}
+function player(url) {
+  const v = el("video");
+  v.src = url;
+  v.playsInline = true;
+  v.controls = true;
+  v.preload = "metadata";
+  return v;
+}
+function action(label, fn, status) {
+  const b = el("button", label, "admin-secondary");
+  b.type = "button";
+  b.onclick = async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    status.textContent = "";
+    try {
+      await fn();
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      b.disabled = false;
+    }
+  };
+  return b;
+}
+async function upload(path, file, meta) {
+  if (!file || file.size > 15 * 1024 * 1024)
+    throw Error("Choose an MP4 up to 15 MiB.");
+  const r = await fetch("/api/" + path, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + (await window.shopify.idToken()),
+      "Content-Type": "video/mp4",
+      ...(meta
+        ? { "X-Recreate-Metadata": encodeURIComponent(JSON.stringify(meta)) }
+        : {}),
+    },
+    body: file,
+  });
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || "Upload failed.");
+  return data;
+}
+export function studio(root, p, api, onJob) {
+  const shell = el("section", null, "recreate-panel"),
+    tabs = el("div", null, "admin-tabs"),
+    list = el("div", null, "recreate-grid"),
+    config = el("div"),
+    status = el("p");
+  status.setAttribute("role", "status");
+  root.replaceChildren(shell);
+  shell.append(el("h2", "Recreate"), tabs, list, config, status);
+  let revision = 0;
+  function choose(v) {
+    const duration = input("number", "10");
+    duration.min = 4;
+    duration.max = 30;
+    duration.step = 1;
+    const resolution = select(["480p", "720p", "1080p"].map((x) => [x, x]));
+    resolution.value = "720p";
+    const ratio = select(
+      ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"].map((x) => [x, x]),
+    );
+    const cost = el("strong"),
+      photos = el("div", null, "recreate-photos"),
+      controls = el("div", null, "admin-tabs");
+    for (const src of p.images) {
+      const i = el("img");
+      i.src = src;
+      i.alt = p.title;
+      photos.append(i);
+    }
+    let key = crypto.randomUUID();
+    const amount = () =>
+      Math.ceil(
+        Number(duration.value) *
+          { "480p": 2.5, "720p": 4, "1080p": 9 }[resolution.value],
+      );
+    const generate = action(
+      "Generate Video",
+      async () => {
+        if (!duration.reportValidity() || !duration.value)
+          throw Error("Choose 4–30 whole seconds.");
+        const request = {
+          productId: p.id,
+          images: p.images,
+          referenceId: v.id,
+          duration: Number(duration.value),
+          resolution: resolution.value,
+          aspectRatio: ratio.value,
+          expectedCredits: amount(),
+          idempotencyKey: key,
+        };
+        const progress = el("div", null, "progress");
+        progress.append(
+          el("s-spinner"),
+          el("p", "Submitting your Recreate video…"),
+        );
+        config.append(progress);
+        try {
+          const j = await api("recreate/jobs", request);
+          if (shell.isConnected) await onJob(j.id);
+        } finally {
+          progress.remove();
+        }
+      },
+      status,
+    );
+    const update = () => {
+      key = crypto.randomUUID();
+      cost.textContent =
+        duration.validity.valid && duration.value
+          ? amount() + " credits"
+          : "Choose 4–30 seconds";
+    };
+    duration.oninput = resolution.onchange = ratio.onchange = update;
+    update();
+    controls.append(
+      field("Duration (seconds)", duration),
+      field("Resolution", resolution),
+      field("Aspect ratio", ratio),
+    );
+    config.replaceChildren(
+      el("h3", v.title || "Your reference"),
+      player(v.url),
+      controls,
+      el("h3", "Product reference photos"),
+      photos,
+      cost,
+      generate,
+    );
+    config.scrollIntoView({ block: "nearest" });
+  }
+  async function filter(f) {
+    const rev = ++revision;
+    config.replaceChildren();
+    list.replaceChildren();
+    status.textContent = "";
+    for (const b of tabs.children)
+      b.setAttribute("aria-pressed", String(b.dataset.filter === f));
+    if (f === "upload") {
+      const file = input("file"),
+        rights = input("checkbox");
+      list.append(
+        field("Reference MP4 · up to 15 MiB and 60 seconds", file),
+        field("I have the rights to use this video as a reference.", rights),
+        action(
+          "Use uploaded video",
+          async () => {
+            if (!rights.checked)
+              throw Error("Confirm your rights to this video.");
+            const v = await upload("recreate/upload?rights=yes", file.files[0]);
+            if (revision === rev) choose(v);
+          },
+          status,
+        ),
+      );
+      return;
+    }
+    const rows = await api("recreate/library?filter=" + f);
+    if (rev !== revision) return;
+    for (const v of rows) {
+      const card = el("article", null, "tile");
+      card.append(
+        player(v.url),
+        el("h3", v.title),
+        el("small", Number(v.seconds).toFixed(1) + "s · " + v.category),
+        el("p", "Recreated by " + v.stores + " stores"),
+        action("Recreate with my product", () => choose(v), status),
+      );
+      list.append(card);
+    }
+    if (!rows.length) list.append(el("p", "No published references yet."));
+  }
+  for (const [f, t] of [
+    ["featured", "Featured Library"],
+    ["community", "Community Library"],
+    ["upload", "Upload Your Video"],
+    ["trending", "Trending"],
+    ["most", "Most Recreated"],
+    ["newest", "Newest"],
+  ]) {
+    const b = action(t, () => filter(f), status);
+    b.dataset.filter = f;
+    tabs.append(b);
+  }
+  filter("featured").catch((e) => (status.textContent = e.message));
+}
+export function community(card, job, api) {
+  const box = el("section"),
+    status = el("p");
+  card.append(box, status);
+  async function render() {
+    const url = "recreate/community/" + job.id,
+      r = await api(url);
+    box.replaceChildren();
+    if (["published", "pending", "disabled"].includes(r.status)) {
+      box.append(
+        el(
+          "strong",
+          r.status === "published"
+            ? "Published · " + r.rewarded + " credits awarded"
+            : r.status === "pending"
+              ? "Pending Approval"
+              : "Publication paused",
+        ),
+        action(
+          "Withdraw video",
+          async () => {
+            await api(url, { action: "withdraw" });
+            await render();
+          },
+          status,
+        ),
+      );
+      return;
+    }
+    if (["deleted", "rejected"].includes(r.status)) {
+      box.append(el("p", "Submission " + r.status));
+      return;
+    }
+    const join = action(
+      "Publish & Earn Credits",
+      () => {
+        const title = input(
+            "text",
+            job.concept_title || job.product_title || "Product video",
+          ),
+          category = input("text", "Advertising"),
+          consent = input("checkbox");
+        box.replaceChildren(
+          field("Title", title),
+          field("Category", category),
+          field(
+            "I allow other CreatorVex users to view this video and use it as a creative reference.",
+            consent,
+          ),
+          action(
+            "Submit for approval · " + r.reward + " credits",
+            async () => {
+              if (!consent.checked)
+                throw Error("Explicit consent is required.");
+              await api(url, {
+                title: title.value,
+                category: category.value,
+                consent: true,
+              });
+              await render();
+            },
+            status,
+          ),
+        );
+      },
+      status,
+    );
+    box.append(
+      join,
+      el("small", "Earn " + r.reward + " credits after approval."),
+    );
+  }
+  render().catch((e) => (status.textContent = e.message));
+}
+export async function libraryAdmin(root, api) {
+  const shell = el("section", null, "recreate-panel"),
+    status = el("p"),
+    form = el("div", null, "promo-form"),
+    list = el("div", null, "recreate-grid");
+  root.replaceChildren(shell);
+  shell.append(el("h2", "Recreate Library"), form, status, list);
+  const title = input("text"),
+    category = input("text", "Advertising"),
+    direction = el("textarea"),
+    file = input("file"),
+    source = select([["", "Choose a completed video"]]),
+    sourcePreview = el("div"),
+    preview = el("div");
+  const meta = () => ({
+    title: title.value,
+    category: category.value,
+    direction: direction.value,
+  });
+  let localUrl;
+  file.onchange = () => {
+    if (localUrl) URL.revokeObjectURL(localUrl);
+    preview.replaceChildren();
+    if (file.files[0]) {
+      localUrl = URL.createObjectURL(file.files[0]);
+      preview.append(player(localUrl));
+    }
+  };
+  const publish = action(
+    "Publish to Featured",
+    async () => {
+      await upload("admin/recreate/upload", file.files[0], meta());
+      await libraryAdmin(root, api);
+    },
+    status,
+  );
+  form.append(
+    field("Title", title),
+    field("Category", category),
+    field("Hidden production prompt (optional)", direction),
+    field("Upload MP4", file),
+    preview,
+    publish,
+    field("Import from My Creations", source),
+    sourcePreview,
+    action(
+      "Publish selected creation",
+      async () => {
+        await api("admin/recreate/import", { ...meta(), jobId: source.value });
+        await libraryAdmin(root, api);
+      },
+      status,
+    ),
+  );
+  let page = 1;
+  const more = action("Load more creations", async () => loadSources(), status);
+  form.append(more);
+  async function loadSources() {
+    const r = await api("admin/inspiration/sources?page=" + page);
+    for (const j of r.sources) {
+      const o = el(
+        "option",
+        (j.product_title || "Product") + " · " + (j.concept_title || "Video"),
+      );
+      o.value = j.id;
+      o.dataset.url = j.video_url;
+      source.append(o);
+    }
+    page++;
+    more.hidden = !r.hasNext;
+  }
+  source.onchange = () => {
+    sourcePreview.replaceChildren();
+    const url = source.selectedOptions[0]?.dataset.url;
+    if (url) sourcePreview.append(player(url));
+  };
+  try {
+    const [rows] = await Promise.all([api("admin/recreate"), loadSources()]);
+    for (const v of rows) {
+      const card = el("article", null, "tile"),
+        info = el("p");
+      const manage = async (action, extra = {}) => {
+        await api("admin/recreate/manage", { id: v.id, action, ...extra });
+        await libraryAdmin(root, api);
+      };
+      card.append(
+        player(v.url),
+        el("h3", v.title),
+        el("small", v.kind + " · " + v.category + " · " + v.status),
+        el(
+          "p",
+          v.stores + " unique stores · " + v.generations + " generations",
+        ),
+      );
+      if (v.status === "pending")
+        card.append(
+          action(
+            "Approve · " + v.reward + " credits",
+            () => manage("approve"),
+            info,
+          ),
+          action("Reject", () => manage("reject"), info),
+        );
+      if (v.status === "published" || v.status === "disabled")
+        card.append(
+          action(
+            v.status === "published" ? "Disable" : "Enable",
+            () => manage(v.status === "published" ? "disable" : "enable"),
+            info,
+          ),
+        );
+      const position = input("number", v.position);
+      card.append(
+        field("Display order (lowest first)", position),
+        action(
+          "Save order",
+          () => manage("position", { position: Number(position.value) }),
+          info,
+        ),
+      );
+      if (v.kind === "featured")
+        card.append(
+          action(
+            "Edit details",
+            () => {
+              const t = input("text", v.title),
+                c = input("text", v.category),
+                d = el("textarea");
+              card.append(
+                field("Title", t),
+                field("Category", c),
+                field("Replacement hidden direction (optional)", d),
+                action(
+                  "Save details",
+                  () =>
+                    manage("edit", {
+                      title: t.value,
+                      category: c.value,
+                      ...(d.value ? { direction: d.value } : {}),
+                    }),
+                  info,
+                ),
+              );
+            },
+            info,
+          ),
+        );
+      card.append(
+        action(
+          "Delete",
+          () => {
+            if (confirm("Delete this reference video?"))
+              return manage("delete");
+          },
+          info,
+        ),
+        info,
+      );
+      list.append(card);
+    }
+  } catch (e) {
+    status.textContent = e.message;
+  }
+}

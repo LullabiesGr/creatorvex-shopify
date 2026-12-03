@@ -10,6 +10,7 @@ import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,gen
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
+import {installRecreate} from "./recreate.js";
 import {installInspiration} from "./inspiration.js";
 import {installImagePublishing} from "./image-publishing.js";
 import {previewClips,creationClips} from "./settings-preview.js";
@@ -93,10 +94,11 @@ app.use("/api",(req,res,next)=>{
     res.set("X-Shopify-Retry-Invalid-Session-Request","1").status(401).json({error:message});
   }
 });
-async function exchange(req){
+async function exchange(req,requireOwner=false){
   const base="https://"+req.shop;
-  const {access_token}=await jsonRequest(base+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY.trim(),client_secret:process.env.SHOPIFY_API_SECRET.trim(),grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:online-access-token"})});
+  const {access_token,associated_user}=await jsonRequest(base+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY.trim(),client_secret:process.env.SHOPIFY_API_SECRET.trim(),grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:online-access-token"})});
   if(!access_token)throw fail(401,"Shopify installation or session is not authorized.");
+  if(requireOwner&&associated_user?.account_owner!==true)throw fail(403,"Store owner access required.");
   return access_token;
 }
 async function admin(req,query,variables){
@@ -285,6 +287,15 @@ installAnalytics(app,{db,currentPlan});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
 installAdminSupport(app,{db,reserve,shopProfile,billingTest});
 installInspiration(app,{db,reserve,shopProfile});
+installRecreate(app,{db,reserve,shopProfile,walletPlan,ownerProfile:async req=>{
+ const token=await exchange(req,true);
+ return (await graphqlWithToken(req.shop,token,"{ shop { id myshopifyDomain } }",{})).shop;
+},liveProduct:async(req,id)=>{
+ if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
+ const {product}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
+ if(!product)throw fail(404,"Product unavailable.");
+ return cleanProduct(product);
+}});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
