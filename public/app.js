@@ -1,4 +1,4 @@
-import {studio as recreateStudio,community as recreateCommunity,libraryAdmin} from "./recreate.js";
+import {studio as recreateStudio,community as recreateCommunity,libraryAdmin,publicLibrary} from "./recreate.js";
 import {referencePlan,referenceLabel,originalReferences,referenceCapacity,previewSelection} from "./reference-plan.js";
 import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
@@ -41,6 +41,7 @@ async function startCheckout(kind){
  }catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
 }
 async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";$("walletBreakdown").textContent=a.permanentCredits+" permanent credits · "+a.monthlyCredits+" monthly Pro credits"+(a.monthlyCreditsExpireAt?" · monthly credits expire "+new Date(a.monthlyCreditsExpireAt).toLocaleDateString():"");$("analyticsNav").textContent=a.pro?"Analytics":"Analytics · Pro";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
+let libraryReference=null;
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
 const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
 const active=new Set(["submitting","queued","in_progress"]);
@@ -66,7 +67,7 @@ async function products(append=false){
   for(const p of r.products){
     const card=node("article",null,"tile");if(p.images[0]){const img=node("img");img.src=p.images[0];img.alt=p.title;img.loading="lazy";card.append(img)}
     card.append(node("h3",p.title),node("small",p.vendor||p.productType||"Product"));
-    const b=button("Create video",()=>choosePurpose(p));b.disabled=!p.images.length;card.append(b);$("products").append(card)
+    const b=button(libraryReference?"Use this product":"Create video",()=>choosePurpose(p));b.disabled=!p.images.length;card.append(b);$("products").append(card)
   }
   if(!$("products").children.length)$("products").append(node("p","No products found."));
   cursor=r.pageInfo.endCursor;$("more").hidden=!r.pageInfo.hasNextPage
@@ -96,14 +97,29 @@ function modeExample(kind){
  root.append(makeColumn("Reference image",img),makeColumn("Generated video",exampleVideo(base+"-output.mp4",base+"-input.jpg","Example generated video")));img.src=base+"-input.jpg";return root;
 }
 function choosePurpose(p){
+ if(libraryReference){mountRecreate(p,libraryReference);return;}
  ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
  const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),modeExample(kind),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
  $("concepts").replaceChildren(make("Cinematic Ads","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
  const ugc=node("article",null,"tile");ugc.append(node("h3","UGC Video"),node("p","Choose a reusable AI creator to present your product."),modeExample("ugc"),button("Choose AI creator",()=>mountUgc(p)));$("concepts").append(ugc);
- const recreate=node("article",null,"tile");recreate.append(node("h3","Recreate"),node("p","See the same shot with a new product in this illustrated example."),modeExample("recreate"),button("Choose Recreate",()=>{
-  const current=++epoch;recreateStudio($("concepts"),p,api,async id=>{if(current!==epoch)return;show("videoSection");$("videoResult").replaceChildren(loading("Preparing your video…"));await refreshCredits();await poll(id,current)},openPlans,()=>$("back").click());
- }));$("concepts").append(recreate);
+ const recreate=node("article",null,"tile");recreate.append(node("h3","Recreate"),node("p","See the same shot with a new product in this illustrated example."),modeExample("recreate"),button("Choose Recreate",()=>mountRecreate(p)));$("concepts").append(recreate);
  const custom=node("article",null,"tile");const field=node("s-text-area");field.setAttribute("label","Your video prompt");field.setAttribute("max-length","2000");field.setAttribute("placeholder","Describe the scene, camera movement, lighting and product action…");const mode=node("s-select");mode.setAttribute("label","Video purpose");for(const [v,t] of [["advertising","Advertising video"],["showcase","Product showcase"]]){const o=node("s-option",t);o.value=v;mode.append(o)}mode.value="advertising";custom.append(node("h3","Write your own prompt"),node("p","Use your own instructions instead of AI-generated concepts. Your product photos remain the reference."),mode,field,button("Continue with custom prompt",()=>{const value=String(field.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}purpose=mode.value||"advertising";concepts(p,value)}));$("concepts").append(custom);
+}
+function mountRecreate(p,reference=null){
+ const current=++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
+ recreateStudio($("concepts"),p,api,async id=>{if(current!==epoch)return;show("videoSection");$("videoResult").replaceChildren(loading("Preparing your video…"));await refreshCredits();await poll(id,current)},openPlans,()=>reference?selectLibraryProduct(reference):studio(),reference);
+}
+function openPublicLibrary(){
+ ++epoch;clearTimeout(historyTimer);libraryReference=null;notice();
+ document.querySelector(".hero").hidden=true;$("studio").hidden=true;$("history").hidden=true;$("creatorsPage").hidden=true;$("publicLibraryPage").hidden=false;
+ $("concepts").replaceChildren();
+ publicLibrary($("publicLibraryContent"),api,selectLibraryProduct,openPlans);
+}
+function selectLibraryProduct(reference){
+ studio();libraryReference=reference;
+ const banner=$("libraryProductSelection");
+ banner.replaceChildren(button("Back to Public Library",openPublicLibrary,"secondary"),node("s-text","Choose a product to recreate: "+reference.title));
+ banner.style.display="";
 }
 async function concepts(p,customPrompt,creator){
  const current=++epoch;chosen=p;selection=null;jobKey=null;notice();show("conceptSection");$("chosen").textContent=p.title;$("concepts").replaceChildren(loading("Your AI creative director is developing four concepts…"));
@@ -384,7 +400,7 @@ function libraryPager(root,page,hasNext,onPage){
  const previous=button("Previous",()=>onPage(page-1),"secondary"),next=button("Next",()=>onPage(page+1),"secondary");previous.disabled=page<=1;next.disabled=!hasNext;root.replaceChildren(previous,node("span","Page "+page),next);
 }
 async function history(){
- const current=++epoch;clearTimeout(historyTimer);notice();$("studio").hidden=true;$("history").hidden=false;
+ const current=++epoch;clearTimeout(historyTimer);notice();$("publicLibraryPage").hidden=true;$("studio").hidden=true;$("history").hidden=false;
  let product=null,tab="videos",directoryPage=1,query="",revision=0;
  const directory=$("creationDirectory"),detail=$("creationDetail"),productsRoot=$("creationProducts");
  const alive=rev=>current===epoch&&rev===revision;
@@ -434,7 +450,7 @@ async function history(){
  $("creationVideosTab").onclick=()=>showTab("videos");$("creationImagesTab").onclick=()=>showTab("images");
  await list()
 }
-function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;$("creatorsPage").hidden=true;show("productsSection");notice();products()}
+function studio(){++epoch;clearTimeout(historyTimer);libraryReference=null;$("libraryProductSelection").style.display="none";$("publicLibraryPage").hidden=true;$("publicLibraryContent").replaceChildren();$("history").hidden=true;$("studio").hidden=false;$("creatorsPage").hidden=true;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
 $("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>resetPromo("credits");for(const [kind,id] of [["pro","applyProPromo"],["credits","applyCreditsPromo"]]){$(id).onclick=()=>checkPromo(kind).catch(()=>{});promoFields(kind)[0].oninput=()=>resetPromo(kind)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
 
@@ -507,7 +523,7 @@ $("closeSettings").onclick=()=>{showcaseRevision++;stopShowcasePreview();$("disp
 for(const id of ["showcaseLayout","showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"]){const el=$(id);el.addEventListener("change",renderSettingsPreview);if(id==="showcaseHeading")el.addEventListener("input",renderSettingsPreview)}
 $("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{layout:$("showcaseLayout").value,heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
 
-const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","settings","billing","creators","analytics","admin"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();}
+const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","public-library","settings","billing","creators","analytics","admin"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="public-library")openPublicLibrary();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();}
 
 function creatorField(tag,label,value=""){
  const el=node(tag);el.setAttribute("label",label);el.value=String(value);return el

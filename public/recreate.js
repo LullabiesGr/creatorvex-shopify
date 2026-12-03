@@ -69,7 +69,7 @@ async function upload(path, file, meta) {
   if (!r.ok) throw Error(data.error || "Upload failed.");
   return data;
 }
-export function studio(root, p, api, onJob, openPlans, changeProduct) {
+export function studio(root, p, api, onJob, openPlans, changeProduct, initialReference = null) {
   const shell = el("section", null, "rc-studio"),
     tabs = el("div", null, "rc-toolbar"),
     list = el("div", null, "rc-library"),
@@ -212,7 +212,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct) {
     if (!rows.length) {list.append(el("p", "No published references yet."));return;}
     const plan = await access;
     if (rev !== revision) return;
-    if (plan.pro) {for (const use of buttons) use.disabled = false;return;}
+    if (plan.pro) {for (const use of buttons) use.disabled = false;if(initialReference){const match=rows.find(v=>v.id===initialReference.id);initialReference=null;if(match)choose(match);else status.textContent="This reference is no longer available.";}return;}
     if (!plan.available) {status.textContent = "Shopify could not verify your plan. Reopen Recreate to retry.";return;}
     const note = el("s-banner", null, "library-plan-note");
     const badge = el("s-badge", "Pro");
@@ -233,7 +233,54 @@ export function studio(root, p, api, onJob, openPlans, changeProduct) {
     b.dataset.filter = f;
     tabs.append(b);
   }
-  filter("featured").catch((e) => (status.textContent = e.message));
+  filter(initialReference?.kind==="community"?"community":"featured").catch((e) => (status.textContent = e.message));
+}
+export function publicLibrary(root, api, onSelect, openPlans) {
+  const page=el("s-page"), shell=el("div",null,"rc-studio"), tabs=el("div",null,"rc-toolbar"),
+    list=el("div",null,"rc-library"), status=el("p"), banner=el("s-banner",null,"library-plan-note");
+  page.setAttribute("heading","Public Library");
+  status.setAttribute("role","status");
+  tabs.setAttribute("role","group");
+  tabs.setAttribute("aria-label","Library filters");
+  shell.append(el("s-paragraph","Browse published videos and recreate your favorite scene with your own product."),tabs,banner,list,status);
+  page.append(shell);root.replaceChildren(page);
+  banner.style.display="none";
+  const access=api("recreate/access").catch(()=>({pro:false,available:false}));
+  let revision=0;
+  async function filter(f) {
+    const rev=++revision;
+    list.replaceChildren(el("s-spinner"));status.textContent="";banner.style.display="none";
+    for(const b of tabs.children){
+      const selected=b.dataset.filter===f;
+      b.setAttribute("aria-pressed",String(selected));b.setAttribute("variant",selected?"primary":"secondary");
+    }
+    try{
+      const [rows,plan]=await Promise.all([api("recreate/library?filter="+f),access]);
+      if(rev!==revision||!shell.isConnected)return;
+      list.replaceChildren();
+      if(!plan.pro){
+        banner.replaceChildren(el("s-text",plan.available?"Preview all videos for free. Recreate library videos with CreatorVex Pro.":"Shopify could not verify your plan. Reopen Public Library to retry."));
+        if(plan.available)banner.append(action("View plans",openPlans,status,true));
+        banner.style.display="";
+      }
+      for(const v of rows){
+        const card=el("s-section"),body=el("div",null,"rc-card"),meta=el("div",null,"rc-meta"),video=player(v.url);
+        video.setAttribute("aria-label",v.title||"Reference video");
+        video.addEventListener("play",()=>{for(const other of list.querySelectorAll("video"))if(other!==video)other.pause();});
+        meta.append(el("s-badge",v.kind==="featured"?"Featured":"Community"),el("s-badge",v.category),el("s-text",Number(v.seconds).toFixed(1)+"s"));
+        const use=action(plan.pro?"Recreate with my product":plan.available?"Unlock with Pro":"Recreate unavailable",()=>plan.pro?onSelect(v):openPlans(),status,true);
+        use.disabled=!plan.pro&&!plan.available;
+        if(plan.pro)use.setAttribute("variant","primary");
+        body.append(video,el("s-heading",v.title),meta,el("s-text","Recreated by "+v.stores+(v.stores===1?" store":" stores")),use);
+        card.append(body);list.append(card);
+      }
+      if(!rows.length)list.append(el("s-paragraph","No published references yet."));
+    }catch(e){if(rev===revision&&shell.isConnected){list.replaceChildren();status.textContent=e.message;list.append(action("Retry",()=>filter(f),status,true));}}
+  }
+  for(const [f,t] of [["newest","All videos"],["featured","Featured"],["community","Community"],["trending","Trending"],["most","Most Recreated"]]){
+    const b=action(t,()=>filter(f),status,true);b.dataset.filter=f;tabs.append(b);
+  }
+  void filter("newest");
 }
 export function community(card, job, api) {
   const box = el("section", null, "community-actions"),

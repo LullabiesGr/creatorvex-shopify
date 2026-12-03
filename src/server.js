@@ -64,7 +64,7 @@ app.get("/auth/login",(req,res)=>{
   if(!store)return res.redirect(303,"/?error=invalid-shop#connect");
   res.redirect(303,installDestination(store,process.env.SHOPIFY_API_KEY.trim()));
 });
-app.get(["/","/studio","/creators","/creations","/settings","/billing","/analytics","/admin","/support"],async(req,res)=>{
+app.get(["/","/studio","/creators","/creations","/public-library","/settings","/billing","/analytics","/admin","/support"],async(req,res)=>{
   const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
