@@ -6,7 +6,7 @@ import {installAnalytics} from "./analytics.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
-import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
+import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
@@ -224,7 +224,7 @@ app.get("/api/billing",async(req,res)=>{
  const state=await currentPlan(req);if(state.pro){try{await offlineToken(req.shop,req)}catch{state.storefrontUnavailable=true}}
  entitlementCache.delete(req.shop);
  await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));
- res.json({...state,testMode:billingTest(),creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
+ res.json({...state,communityEarnings:await communityEarnings(db,req.shop),testMode:billingTest(),creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
 });
 app.post("/api/billing/start",async(req,res)=>{
  const kind=req.body?.kind;if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");

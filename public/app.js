@@ -6,8 +6,12 @@ const $=id=>document.getElementById(id);
 let creditBalance=null;
 let billingBusy=false;let supportTimer=null;
 async function openPlans(){
+ $("communityEarnings").textContent="Loading rewards…";
  $("plans").hidden=false;$("plans").scrollIntoView({block:"start"});$("planStatus").textContent="Checking your Shopify plan…";$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("cancelPlan").hidden=true;$("planUnavailable").hidden=true;
- try{const b=await api("billing");$("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro"+(Number.isSafeInteger(b.subscriptionPriceCents)?" ($"+(b.subscriptionPriceCents/100).toFixed(2)+"/month)":""):"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
+ try{const b=await api("billing");
+ const earned=b.communityEarnings;
+ $("communityEarnings").textContent=earned.credits+" credits earned all time from "+earned.videos+" approved "+(earned.videos===1?"video":"videos")+".";
+ $("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro"+(Number.isSafeInteger(b.subscriptionPriceCents)?" ($"+(b.subscriptionPriceCents/100).toFixed(2)+"/month)":""):"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("communityEarnings").textContent="Rewards unavailable."; $("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
 }
 const money=c=>"$"+(c/100).toFixed(2);
 const promoFields=kind=>kind==="pro"?[$("proPromo"),$("proPromoStatus")]:[$("creditsPromo"),$("creditsPromoStatus")];

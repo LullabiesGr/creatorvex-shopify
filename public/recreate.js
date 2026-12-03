@@ -221,14 +221,15 @@ export function community(card, job, api) {
     const url = "recreate/community/" + job.id,
       r = await api(url);
     box.replaceChildren();
+    if (r.rewarded > 0) box.append(el("p", "+" + r.rewarded + " credits earned from this video"));
     if (["published", "pending", "disabled"].includes(r.status)) {
       box.append(
         el(
           "strong",
           r.status === "published"
-            ? "Published · " + r.rewarded + " credits awarded"
+            ? "Published in the Community Library"
             : r.status === "pending"
-              ? "Pending Approval"
+              ? (r.rewarded ? "Pending Approval" : "Pending Approval · " + r.reward + " credits on approval")
               : "Publication paused",
         ),
         action(
@@ -247,7 +248,7 @@ export function community(card, job, api) {
       return;
     }
     const join = action(
-      "Publish & Earn Credits",
+      r.rewarded ? "Republish video" : "Publish & Earn Credits",
       () => {
         const title = input(
             "text",
@@ -282,7 +283,7 @@ export function community(card, job, api) {
     );
     box.append(
       join,
-      el("small", "Earn " + r.reward + " credits after approval."),
+      ...(r.rewarded ? [] : [el("small", "Earn " + r.reward + " credits after approval.")]),
     );
   }
   render().catch((e) => (status.textContent = e.message));

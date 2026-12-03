@@ -36,3 +36,11 @@ export async function refundBeforeSubmission(c,shop,jobId){
  }
  return Boolean(result.rowCount);
 }
+
+export async function communityEarnings(db,shop){
+ const {rows:[earned]}=await db.query(
+  "select coalesce(sum(delta),0)::text as credits, count(*)::text as videos from creatorvex.credit_ledger where shop=$1 and kind='community_reward'",
+  [shop]
+ );
+ return {credits:Number(earned.credits),videos:Number(earned.videos)};
+}

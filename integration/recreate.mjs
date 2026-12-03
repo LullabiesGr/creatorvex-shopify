@@ -1,5 +1,6 @@
 // Isolated Postgres engine and mock Shopify/Higgsfield. No external API calls.
 import { PGlite } from "@electric-sql/pglite";
+import {communityEarnings} from "../src/credits.js";
 import express from "express";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -207,6 +208,8 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   await request(a, publication, submission);
   await approve();
   assert.equal(await balance(a), 425);
+  assert.deepEqual(await communityEarnings(wrap(db),a),{credits:5,videos:1});
+  assert.deepEqual(await communityEarnings(wrap(db),b),{credits:0,videos:0});
   assert.equal((await request(a, lib + "?filter=community")).length, 1);
   await db.query("delete from creatorvex.concept_sets where shop=$1", [a]);
   await db.query("delete from creatorvex.shop_accounts where shop=$1", [a]);
