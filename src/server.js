@@ -20,6 +20,7 @@ import pg from "pg";
 import {createHmac,timingSafeEqual} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {makeConcepts,makePrompt,submitVideo,getVideo,normalizeStatus,jsonRequest} from "./providers.js";
+import {automaticConcepts,historyConcepts} from "./concept-diversity.js";
 const app=express(), {Pool}=pg;
 const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL"];
 for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
@@ -289,9 +290,18 @@ app.post("/api/concepts",async(req,res)=>{
   if(customPrompt!==undefined&&(typeof customPrompt!=="string"||!customPrompt.trim()||customPrompt.length>2000))throw fail(400,"Enter a prompt of 1–2000 characters.");
   const id=req.body?.productId;
   if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
+  const regenerateFrom=req.body?.regenerateFrom;let previous=null,exclusions=[];
+  if(regenerateFrom!==undefined){
+   if(typeof regenerateFrom!=="string"||!uuid.test(regenerateFrom)||customPrompt!==undefined)throw fail(400,"Invalid concept refresh.");
+   const {rows:[row]}=await db.query("select id,product,purpose,concepts from creatorvex.concept_sets where id=$1 and shop=$2",[regenerateFrom,req.shop]);
+   if(!row||row.product?.id!==id||row.purpose!==purpose||!automaticConcepts(row.concepts))throw fail(404,"Previous concepts not found for this product and mode.");
+   previous=row;
+   const {rows:recent}=await db.query("select concepts from creatorvex.concept_sets where shop=$1 and product->>\x27id\x27=$2 and purpose=$3 and id<>$4 and concepts is not null and jsonb_typeof(concepts)=\x27array\x27 and jsonb_array_length(case when jsonb_typeof(concepts)=\x27array\x27 then concepts else \x27[]\x27::jsonb end)=4 order by created_at desc,id desc limit 5",[req.shop,id,purpose,row.id]);
+   exclusions=historyConcepts([row.concepts,...recent.map(r=>r.concepts)]);
+  }
   const {product:p}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
   if(!p)throw fail(404,"Product not found.");
-  const product=cleanProduct(p);if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");if(purpose==="ugc"){const c=req.body?.creator,options=ugcOptions(c);const avatar=await resolveCreator(db,req.shop,c.id);product.creator={id:avatar.id,name:avatar.name,gender:avatar.gender,age:avatar.age,image_url:avatar.image_url,...options};}
+  const product=cleanProduct(p);if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");if(purpose==="ugc"){const c=previous?previous.product.creator:req.body?.creator,options=ugcOptions(c);const avatar=await resolveCreator(db,req.shop,c.id);product.creator={id:avatar.id,name:avatar.name,gender:avatar.gender,age:avatar.age,image_url:avatar.image_url,...options};}
   const setId=await reserve(req.shop,async c=>{
     const {rows:[r]}=await c.query("select count(*)::int as n from creatorvex.concept_sets where shop=$1 and created_at > now()-interval '24 hours'",[req.shop]);
     if(r.n>=limit("DAILY_CONCEPT_LIMIT",20))throw fail(429,"Daily concept limit reached.");
@@ -299,7 +309,7 @@ app.post("/api/concepts",async(req,res)=>{
     if(total.n>=limit("GLOBAL_DAILY_CONCEPT_LIMIT",200))throw fail(429,"Studio daily capacity reached. Try again later.");
     const {rows:[row]}=await c.query("insert into creatorvex.concept_sets(shop,product,purpose) values($1,$2,$3) returning id",[req.shop,JSON.stringify(product),purpose]);return row.id
   });
-  const concepts=customPrompt===undefined?await makeConcepts(product,purpose,product.creator):[{title:"Custom prompt",style:"Custom",hook:"",storyboard:customPrompt.trim(),visual_direction:"",cta:"",customPrompt:customPrompt.trim()}];
+  const concepts=customPrompt===undefined?await makeConcepts(product,purpose,product.creator,exclusions):[{title:"Custom prompt",style:"Custom",hook:"",storyboard:customPrompt.trim(),visual_direction:"",cta:"",customPrompt:customPrompt.trim()}];
   await db.query("update creatorvex.concept_sets set concepts=$1 where id=$2 and shop=$3",[JSON.stringify(concepts),setId,req.shop]);
   let includedPreviews=[];
   if(customPrompt===undefined){

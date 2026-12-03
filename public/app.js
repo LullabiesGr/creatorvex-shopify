@@ -97,6 +97,14 @@ async function concepts(p,customPrompt,creator){
 }
 function renderConceptCards(current){
  if(!selection)return;const set=selection,slots=new Map(),grid=$("concepts");grid.replaceChildren();
+ const toolbar=node("div",null,"concept-refresh-toolbar"),copy=node("div"),status=node("p",null,"concept-refresh-status");status.setAttribute("role","status");copy.append(node("strong","Your creative concepts"),node("small","Want a different direction? Generate four new ideas and previews."),status);
+ const regenerate=button("Regenerate concepts",async()=>{
+  if(regenerate.disabled||current!==epoch||selection!==set)return;
+  const revision=++epoch;regenerate.disabled=true;regenerate.textContent="Generating new concepts…";status.textContent="Creating four different concepts. Your current ideas will be kept until the new set is ready.";notice();
+  for(const b of grid.querySelectorAll(".concept-choose"))b.disabled=true;
+  try{const r=await api("concepts",{productId:set.product.id,purpose:set.purpose,regenerateFrom:set.id});if(revision!==epoch||selection!==set)return;selection=r;jobKey=null;renderConceptCards(revision)}
+  catch(e){if(revision===epoch&&selection===set){renderConceptCards(revision);notice(e.message,true);const message=grid.querySelector(".concept-refresh-status");if(message)message.textContent="Could not refresh concepts. Your previous ideas are still available."}}
+ },"secondary");toolbar.append(copy,regenerate);grid.append(toolbar);
  set.concepts.forEach((c,i)=>{
   const card=node("article",null,"tile concept-card"),visual=node("div",null,"concept-visual");
   visual.append(node("span","Generating scene preview…","concept-preview-status"));slots.set(i,visual);
