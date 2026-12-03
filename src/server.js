@@ -1,6 +1,6 @@
 import {publicModels,PURPOSES,settings} from "./models.js";
 import {normalizeStore,installDestination,isEmbeddedEntry} from "./landing.js";
-import {installPreviews,resolvePreviewReference} from "./previews.js";
+import {installPreviews,resolvePreviewReference,enqueueConceptPreviews} from "./previews.js";
 import {referencePlan,referenceInstructions,confirmPlan} from "../public/reference-plan.js";
 import {installAnalytics} from "./analytics.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
@@ -269,7 +269,7 @@ app.get("/api/account",async(req,res)=>{
  res.json({credits:a.credits,creditValueCents:CREDIT_VALUE_CENTS});
 });
 installCreators(app,{db,reserve,shopProfile,currentPlan});
-installPreviews(app,{db,reserve,shopProfile});
+const previewWorker=installPreviews(app,{db,reserve,shopProfile});
 installAnalytics(app,{db,currentPlan});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
@@ -290,7 +290,13 @@ app.post("/api/concepts",async(req,res)=>{
   });
   const concepts=customPrompt===undefined?await makeConcepts(product,purpose,product.creator):[{title:"Custom prompt",style:"Custom",hook:"",storyboard:customPrompt.trim(),visual_direction:"",cta:"",customPrompt:customPrompt.trim()}];
   await db.query("update creatorvex.concept_sets set concepts=$1 where id=$2 and shop=$3",[JSON.stringify(concepts),setId,req.shop]);
-  res.json({id:setId,product,concepts,purpose});
+  let includedPreviews=[];
+  if(customPrompt===undefined){
+   try{const profile=await shopProfile(req);includedPreviews=await reserve(req.shop,async c=>{await ensureAccount(c,req.shop,profile);return enqueueConceptPreviews(c,req.shop,setId,concepts.length)})}
+   catch(e){console.warn("Could not queue included concept previews:",e.code||"error")}
+  }
+  res.json({id:setId,product,concepts,purpose,includedPreviews});
+  if(includedPreviews.length)void previewWorker.drainAuto();
 });
 installQuality(app,db);
 const publicJob="id,status,video_url,error,created_at,updated_at,concept_index,model_id,duration,aspect_ratio,resolution,publish_status,publish_error";

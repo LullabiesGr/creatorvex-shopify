@@ -46,3 +46,16 @@ button.showcase-layout-choice{background:#fff;color:#25232a;border:1px solid #dc
 .showcase-product-frame .cvx-dialog video{margin:0;border-radius:0;max-height:68vh}.showcase-product-frame .cvx-nav button,.showcase-product-frame .cvx-dialog-nav button{font-weight:500}
 .showcase-preview-note{padding:10px 14px;margin:0;color:#6b6774;font-size:11px}
 @media(max-width:600px){.showcase-stage{padding:12px}.showcase-product-frame{padding:12px}.showcase-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Native model cards avoid Polaris button shadow-DOM squeezing descriptions into one line. */
+.settings,.model-grid{min-width:0}.model-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+button.model-option{display:grid;grid-template-rows:auto auto 1fr auto auto;gap:8px;align-content:start;min-width:0;width:100%;min-height:160px;padding:14px;border:1px solid #dcdce4;border-radius:12px;background:#fff;color:#20242f;text-align:left;white-space:normal;overflow-wrap:anywhere;font-weight:400;line-height:1.45;box-shadow:none}
+button.model-option:hover{border-color:#9b88e1;background:#faf9ff}button.model-option.selected{border:1px solid #6744df;box-shadow:0 0 0 1px #6744df;background:#faf8ff}
+.model-card-top,.model-card-name,.model-card-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}.model-card-top{justify-content:space-between}.model-tier{color:#696474;font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.045em}
+.model-selection-dot{width:15px;height:15px;border:1px solid #b5b2bf;border-radius:50%;background:#fff;flex:none}.selected .model-selection-dot{border:4px solid #6744df}
+.model-card-name strong{font-size:15px;line-height:1.35}.model-card-name .model-recommended-badge{margin:0}.model-card-description{font-size:12px;color:#666477;margin:0;font-weight:400}.model-card-meta{font-size:10px;color:#5e596a}.model-card-meta span{padding:3px 6px;border-radius:5px;background:#f0eff4}.model-card-rate{font-size:12px;color:#4b3b85;font-weight:700}
+.preview-action-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.preview-action-row .model-recommended-badge{margin:0}
+.concept-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}.concept-card{gap:10px}.concept-card-title{display:grid;gap:8px}.concept-card-title h3{margin:0}.concept-card-title .pill{justify-self:start}
+.concept-visual{position:relative;display:grid;place-items:center;min-width:0;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:linear-gradient(145deg,#eeedf6,#e1ddeb);color:#615a72}
+.concept-card .concept-visual img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;border-radius:0}.concept-preview-status{font-size:12px;text-align:center;padding:12px}.concept-preview-free{position:absolute;bottom:8px;left:8px;background:#fff;color:#174e2d;border-radius:5px;padding:4px 8px;font-size:10px;font-weight:700;box-shadow:0 1px 5px #0002}.concept-choose{margin-top:auto;align-self:start}
+@media(max-width:600px){.concept-grid,.model-grid{grid-template-columns:minmax(0,1fr)}}

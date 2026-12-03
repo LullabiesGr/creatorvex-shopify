@@ -72,10 +72,25 @@ async function concepts(p,customPrompt,creator){
  try{
   const r=await api("concepts",{productId:p.id,purpose,...(customPrompt?{customPrompt}:{}),...(creator?{creator}:{})});if(current!==epoch)return;selection=r;$("concepts").replaceChildren();
   if(customPrompt){await chooseSettings(0);return}
-  r.concepts.forEach((c,i)=>{
-    const card=node("article",null,"tile");card.append(node("span",c.style,"pill"),node("h3",c.title),node("strong",c.hook),node("p",c.storyboard),node("small",c.visual_direction),node("p","CTA: "+c.cta),button("Choose concept",()=>chooseSettings(i)));$("concepts").append(card)
-  })
+  renderConceptCards(current);
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>concepts(p,customPrompt,creator),"secondary"))}}
+}
+function renderConceptCards(current){
+ if(!selection)return;const set=selection,slots=new Map(),grid=$("concepts");grid.replaceChildren();
+ set.concepts.forEach((c,i)=>{
+  const card=node("article",null,"tile concept-card"),visual=node("div",null,"concept-visual");
+  visual.append(node("span","Generating scene preview…","concept-preview-status"));slots.set(i,visual);
+  const title=node("div",null,"concept-card-title");title.append(node("span",c.style,"pill"),node("h3",c.title));
+  const select=button("Choose concept",()=>chooseSettings(i));select.className="concept-choose";
+  card.append(visual,title,node("strong",c.hook),node("p",c.storyboard),node("small",c.visual_direction),node("p","CTA: "+c.cta),select);grid.append(card)
+ });
+ function paint(rows){let pending=0;for(const [i,slot] of slots){const row=rows.find(p=>p.auto_preview&&p.concept_index===i);if(row?.status==="processing"){pending++;continue}
+  if(row?.status==="completed"&&row.reference_url){if(slot.dataset.previewId===row.id)continue;slot.dataset.previewId=row.id;const img=node("img");img.src=row.reference_url;img.alt="AI scene preview: "+set.concepts[i].title;img.loading="lazy";img.onerror=()=>slot.replaceChildren(node("span","Preview image unavailable","concept-preview-status"));slot.replaceChildren(img,node("span","Free preview","concept-preview-free"))}
+  else slot.replaceChildren(node("span","Preview unavailable · concept ready","concept-preview-status"));
+ }return pending}
+ let attempts=0,errors=0;
+ async function poll(){if(current!==epoch||selection!==set)return;try{const r=await api("previews?conceptSetId="+encodeURIComponent(set.id));if(current!==epoch||selection!==set)return;errors=0;if(paint(r.previews)&&++attempts<150){setTimeout(poll,4000)}else if(attempts>=150){for(const slot of slots.values())if(!slot.dataset.previewId)slot.replaceChildren(node("span","Preview still processing · choose concept anytime","concept-preview-status"))}}catch{if(current!==epoch)return;if(++errors<5)setTimeout(poll,5000);else for(const slot of slots.values())if(!slot.dataset.previewId)slot.replaceChildren(node("span","Preview temporarily unavailable","concept-preview-status"))}}
+ poll();
 }
 async function chooseSettings(i){
  if(!selection)return;
@@ -84,7 +99,7 @@ async function chooseSettings(i){
  try{models=(await api("models")).models;if(purpose==="ugc")models=models.filter(m=>m.mode==="reference"&&m.audio&&m.ugcReferenceLimit>=selection.product.images.length+1);if(!models.length)throw Error("No compatible video model for these reference images.");if(current!==epoch)return;
  await refreshCredits();if(current!==epoch)return;
  let model=models[0],duration=5,ratio=model.ratios[0],resolution=model.resolution,audio=purpose!=="showcase";
- const panel=node("section",null,"settings");const list=node("div",null,"model-grid");
+ const panel=node("section",null,"settings");const list=node("div",null,"model-grid");list.setAttribute("role","group");list.setAttribute("aria-label","Video generation model");
  const durationSelect=node("s-select"),ratioSelect=node("s-select"),resolutionSelect=node("s-select"),audioSelect=node("s-select"),summary=node("p",null,"estimate");
  const refsPanel=node("div");const previewArea=node("div");let selectedPreview=null,previewBusy=false,removedProductIndices=[],planValid=true;
  const confirmRefs=node("s-checkbox");confirmRefs.setAttribute("label","I confirm these are the exact references that will be sent");
@@ -105,7 +120,7 @@ async function chooseSettings(i){
   plan.forEach((entry,index)=>{const card=node("div",null,"final-reference-card");const img=node("img");img.src=entry.url;img.alt=referenceLabel(entry);card.append(img,node("strong","Reference "+(index+1)),node("small",referenceLabel(entry)));photos.append(card)});
   confirmRefs.disabled=!planValid;refsPanel.replaceChildren(node("h3","Product reference images"),node("p","Remove or restore individual product photos. Original Shopify images are not deleted."),productsPanel,node("h3","Final reference images · "+plan.length+"/"+referenceCapacity(model)),node("p",planValid?"These exact images, in this order, will be sent to the video model.":error),photos,confirmRefs);
   previewArea.dispatchEvent(new Event("model-change"));
-  for(const card of list.children)card.classList.toggle("selected",card.dataset.model===model.id);
+  for(const card of list.children){const selected=card.dataset.model===model.id;card.classList.toggle("selected",selected);card.setAttribute("aria-pressed",String(selected));}
   if(!model.durations.includes(duration))duration=model.durations[0];
   if(!model.resolutions.includes(resolution))resolution=model.resolution;
   if(!model.ratios.includes(ratio))ratio=purpose==="showcase"&&model.ratios.includes("1:1")?"1:1":model.ratios[0];
@@ -115,13 +130,19 @@ async function chooseSettings(i){
   summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+rate+" credits/s · "+cost+" credits"+(creditBalance===null?" · Balance unavailable":creditBalance<cost?" · Not enough credits":" · "+(creditBalance-cost)+" credits left after generation");
   generateButton.disabled=previewBusy||!planValid||!confirmRefs.checked||!Number.isSafeInteger(cost)||creditBalance===null||creditBalance<cost;generateButton.textContent="Generate video — "+cost+" credits";
  }
- for(const m of models){const b=button(m.name,()=>{model=m;resolution=m.resolution;refresh()},"model-option secondary");b.dataset.model=m.id;if(m.recommended){b.append(node("span","Recommended","model-recommended-badge"));}b.append(node("small",m.tier+" — "+m.description));list.append(b)}
+ for(const m of models){
+  const b=node("button",null,"model-option");b.type="button";b.dataset.model=m.id;b.onclick=()=>{model=m;resolution=m.resolution;refresh()};
+  const top=node("div",null,"model-card-top");top.append(node("span",m.tier,"model-tier"),node("span",null,"model-selection-dot"));
+  const heading=node("div",null,"model-card-name");heading.append(node("strong",m.name));if(m.recommended)heading.append(node("span","Recommended","model-recommended-badge"));
+  const meta=node("div",null,"model-card-meta");meta.append(node("span",m.audio?"Audio supported":"Silent video"),node("span",m.mode==="first_frame"?"Image to video":m.referenceLimit+" reference slots"));
+  b.append(top,heading,node("p",m.description,"model-card-description"),meta,node("span","From "+Math.min(...Object.values(m.creditRates))+" credits / sec","model-card-rate"));list.append(b)
+ }
  const dl=node("label","Duration");dl.append(durationSelect);const rl=node("label","Aspect ratio");rl.append(ratioSelect);const resl=node("label","Resolution");resl.append(resolutionSelect);const al=node("label","Generate audio");al.append(audioSelect);
  durationSelect.onchange=()=>{duration=Number(durationSelect.value);refresh()};ratioSelect.onchange=()=>{ratio=ratioSelect.value;refresh()};resolutionSelect.onchange=()=>{resolution=resolutionSelect.value;refresh()};audioSelect.onchange=()=>{audio=audioSelect.value==="true";refresh()};
  if(purpose==="showcase"&&model.ratios.includes("1:1"))ratio="1:1";
  confirmRefs.addEventListener("change",()=>{const cost=model.creditRates[resolution]*duration;generateButton.disabled=previewBusy||!planValid||!confirmRefs.checked||creditBalance===null||creditBalance<cost});
  const config=node("div",null,"settings-row");config.append(dl,rl,resl,al);
- panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,previewArea,refsPanel,summary,generateButton,button("Back to concepts",()=>choosePurpose(chosen),"secondary"));$("concepts").replaceChildren(panel);refresh();mountPreview(previewArea,selection.id,i,current,{onBusy:async busy=>{previewBusy=busy;if(busy){generateButton.disabled=true;return}await refreshCredits();if(current===epoch&&!previewBusy){const cost=model.creditRates[resolution]*duration;summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+cost+" credits · "+(creditBalance===null?"Balance unavailable":creditBalance+" credits available");generateButton.disabled=!planValid||!confirmRefs.checked||creditBalance===null||creditBalance<cost}},onSelect:value=>{selectedPreview=value;refresh()},getTargets:()=>originalReferences(selection.product,model,purpose,removedProductIndices).map(e=>({value:e.role==="creator"?"creator":String(e.index),label:referenceLabel(e)})),hasSpace:()=>originalReferences(selection.product,model,purpose,removedProductIndices).length<referenceCapacity(model)});
+ panel.append(node("h3",selection.concepts[i].title),...(selection.concepts[i].customPrompt?[node("p",selection.concepts[i].customPrompt)]:[]),node("p","Choose your generation model"),list,config,previewArea,refsPanel,summary,generateButton,button("Back to concepts",()=>{const c=++epoch;if(selection?.concepts?.[0]?.customPrompt)choosePurpose(chosen);else renderConceptCards(c)},"secondary"));$("concepts").replaceChildren(panel);refresh();mountPreview(previewArea,selection.id,i,current,{onBusy:async busy=>{previewBusy=busy;if(busy){generateButton.disabled=true;return}await refreshCredits();if(current===epoch&&!previewBusy){const cost=model.creditRates[resolution]*duration;summary.textContent=model.name+" · "+resolution+" · "+duration+"s · "+cost+" credits · "+(creditBalance===null?"Balance unavailable":creditBalance+" credits available");generateButton.disabled=!planValid||!confirmRefs.checked||creditBalance===null||creditBalance<cost}},onSelect:value=>{selectedPreview=value;refresh()},getTargets:()=>originalReferences(selection.product,model,purpose,removedProductIndices).map(e=>({value:e.role==="creator"?"creator":String(e.index),label:referenceLabel(e)})),hasSpace:()=>originalReferences(selection.product,model,purpose,removedProductIndices).length<referenceCapacity(model)});
  }catch(e){if(current===epoch){notice(e.message,true);$("concepts").replaceChildren(button("Try again",()=>chooseSettings(i),"secondary"))}}
 }
 async function generate(i,config){
@@ -517,25 +538,27 @@ function mountUgc(p){
 function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets,hasSpace}){
  const sec=node("s-section");sec.setAttribute("heading","Preview before generation");
  const direction=creatorField("s-text-area","Optional scene changes");direction.setAttribute("max-length","500");direction.setAttribute("placeholder","E.g. bright bathroom, natural daylight, creator holding product");
- const result=node("div",null,"scene-preview-result");let busy=false,key=null;
+ const result=node("div",null,"scene-preview-result");let busy=false,key=null,previewRevision=0;
  root.addEventListener("model-change",()=>root.onModelChange?.());root.addEventListener("reference-reset",()=>root.onReferenceReset?.());
- const help=node("p","Optional AI storyboard still · 1 credit. Uses the original reference images. It is not a guaranteed video frame. Skip this step to generate the video directly.");
+ const help=node("p","Review your included concept preview or generate a new, customizable scene preview for 1 credit. A preview is not a guaranteed video frame.");
+ const recommended=node("span","Recommended","model-recommended-badge");
  const create=button("Generate preview — 1 credit",async()=>{
   if(busy||current!==epoch)return;
   const text=String(direction.value||"").trim();if(text.length>500){notice("Scene direction must be 500 characters or less.",true);return}
   if(!key){if(!confirm("Generate one scene preview for 1 credit?"))return;key=crypto.randomUUID()}
-  busy=true;create.disabled=true;direction.disabled=true;onSelect(null);await onBusy(true);result.replaceChildren(loading("Generating your scene preview…"));
+  busy=true;const revision=++previewRevision;create.disabled=true;direction.disabled=true;onSelect(null);await onBusy(true);result.replaceChildren(loading("Generating your scene preview…"));
   try{
    let row=await api("previews",{conceptSetId:setId,conceptIndex:index,idempotencyKey:key,expectedCredits:1,direction:text});
-   await pollPreview(row.id);
+   await pollPreview(row.id,revision);
    key=null;
   }catch(e){if(current===epoch){result.replaceChildren(node("p",e.message+" Retry uses the same request ID."));create.textContent="Retry same preview"}}
   finally{busy=false;create.disabled=false;direction.disabled=Boolean(key);await onBusy(false)}
  },"secondary");
- async function pollPreview(id){
+ async function pollPreview(id,revision,automatic=false){
   let errors=0;
-  while(current===epoch&&root.isConnected){
+  while(current===epoch&&root.isConnected&&revision===previewRevision){
    let row;try{row=await api("previews/"+id)}catch(e){if(++errors>=6)throw Error("Could not retrieve preview. Reopen this concept to check its status.");result.replaceChildren(loading("Connection interrupted. Checking preview…"));await new Promise(r=>setTimeout(r,5000));continue}errors=0;
+   if(current!==epoch||revision!==previewRevision)return;
    if(row.status==="processing"){await new Promise(r=>setTimeout(r,3000));continue}
    if(row.status==="completed"&&row.image_url){
     const img=node("img");img.src=row.image_url;img.alt="Generated scene preview";
@@ -556,14 +579,18 @@ function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets,hasSp
     usage.addEventListener("change",update);target.addEventListener("change",update);
     root.onModelChange=()=>{targets();if(hasSpace())target.value="";paint()};
     root.onReferenceReset=()=>{usage.value="none";paint()};
-    const saved=node("p","Saved automatically to My Creations · no extra credits.");saved.className="preview-saved";
+    const saved=node("p",row.auto_preview?"Included concept preview · 0 credits · saved to My Creations.":"Saved automatically to My Creations · no extra credits.");saved.className="preview-saved";
     onSelect(null);result.replaceChildren(img,node("p","AI preview — review product details and creator appearance."),download,saved,useLabel,targetLabel,warning);
    }else{onSelect(null);result.replaceChildren(node("p",row.error_message||"Preview failed. Credit returned."))}
    create.textContent="Generate another preview — 1 credit";return
   }
  }
- sec.append(help,direction,create,result);root.append(sec);
- (async()=>{let resumed=false;try{const r=await api("previews?conceptSetId="+encodeURIComponent(setId));if(current!==epoch||busy)return;const latest=r.previews.find(x=>x.concept_index===index);if(!latest)return;resumed=true;busy=true;create.disabled=true;direction.disabled=true;await onBusy(true);await pollPreview(latest.id)}catch{}finally{if(current===epoch&&resumed){busy=false;create.disabled=false;direction.disabled=false;await onBusy(false)}}})();
+ const actionRow=node("div",null,"preview-action-row");actionRow.append(create,recommended);sec.append(help,direction,actionRow,result);root.append(sec);
+ (async()=>{let resumed=false;const revision=previewRevision;try{const r=await api("previews?conceptSetId="+encodeURIComponent(setId));if(current!==epoch||busy||revision!==previewRevision)return;const matching=r.previews.filter(x=>x.concept_index===index);const latest=matching.find(x=>!x.auto_preview&&x.status!=="failed")||matching.find(x=>x.auto_preview);if(!latest)return;
+ if(latest.auto_preview){result.replaceChildren(loading("Loading your free concept preview…"));await pollPreview(latest.id,revision,true)}
+ else{resumed=true;busy=true;create.disabled=true;direction.disabled=true;await onBusy(true);await pollPreview(latest.id,revision)}
+ }catch(e){if(current===epoch&&revision===previewRevision)result.replaceChildren(node("p","Preview temporarily unavailable. You can still generate the video."))}
+ finally{if(current===epoch&&resumed&&revision===previewRevision){busy=false;create.disabled=false;direction.disabled=false;await onBusy(false)}}})();
 }
 async function openAnalytics(){
  ++epoch;$("analyticsPage").hidden=false;
