@@ -35,7 +35,7 @@ async function startCheckout(kind){
   if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}await openPlans()
  }catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
 }
-async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
+async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";$("walletBreakdown").textContent=a.permanentCredits+" permanent credits · "+a.monthlyCredits+" monthly Pro credits"+(a.monthlyCreditsExpireAt?" · monthly credits expire "+new Date(a.monthlyCreditsExpireAt).toLocaleDateString():"");$("analyticsNav").textContent=a.pro?"Analytics":"Analytics · Pro";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
 const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
 const active=new Set(["submitting","queued","in_progress"]);
@@ -670,7 +670,7 @@ async function openAnalytics(){
   const revision=++analyticsRevision;summary.replaceChildren(loading("Loading video performance…"));
   try{
    const data=await api("analytics?days="+(period.value||"30"));if(revision!==analyticsRevision)return;
-   if(!data.pro){summary.replaceChildren(node("h3","CreatorVex Pro"),node("p","Video Showcase analytics are included with Pro."),button("View plans",openPlans));return}
+   if(!data.pro){period.hidden=true;const locked=node("div",null,"analytics-locked");locked.append(node("span","PRO ONLY","pill"),node("h3","Unlock Video Performance Analytics"),node("p","Track video plays, completion and cart additions with CreatorVex Pro."),button("View Pro plan",openPlans));summary.replaceChildren(locked);return}period.hidden=false;
    const t=data.totals,grid=node("div",null,"analytics-kpis");
    for(const [label,value] of [["Video plays",t.plays],["Completed plays",t.completed],["Completion rate",t.completionRate+"%"],["Plays followed by cart addition",t.cart],["Cart addition rate",t.cartRate+"%"]]){
     const card=node("s-section");card.append(node("small",label),node("strong",String(value),"analytics-number"));grid.append(card)

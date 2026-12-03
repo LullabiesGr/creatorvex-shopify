@@ -11,7 +11,7 @@ export function activePro(data,{allowTest=false}={}){
 }
 export function planFromSubscription(s){
  if(!s)return free();
- return {plan:"creatorvex-pro",pro:true,available:true,trialEndsAt:null,trialDays:s.trialDays,subscriptionId:s.id,test:s.test,subscriptionPriceCents:Math.round(Number(s.lineItems.find(x=>{const p=x.plan?.pricingDetails;return p?.__typename==="AppRecurringPricing"&&p.interval==="EVERY_30_DAYS"&&p.price?.currencyCode==="USD"&&[PRO_PRICE_CENTS/100,6.99].includes(Number(p.price.amount))}).plan.pricingDetails.price.amount)*100)};
+ return {plan:"creatorvex-pro",pro:true,available:true,trialEndsAt:null,trialDays:s.trialDays,subscriptionId:s.id,test:s.test,subscriptionCreatedAt:s.createdAt,currentPeriodEnd:s.currentPeriodEnd,subscriptionPriceCents:Math.round(Number(s.lineItems.find(x=>{const p=x.plan?.pricingDetails;return p?.__typename==="AppRecurringPricing"&&p.interval==="EVERY_30_DAYS"&&p.price?.currencyCode==="USD"&&[PRO_PRICE_CENTS/100,6.99].includes(Number(p.price.amount))}).plan.pricingDetails.price.amount)*100)};
 }
 export function checkoutPrice(quantity){
  if(!Number.isSafeInteger(quantity)||quantity<10||quantity>1000)throw Object.assign(Error("Choose 10 to 1,000 credits."),{statusCode:400});

@@ -1,3 +1,4 @@
+import {syncMonthlyCredits} from "./monthly-credits.js";
 import {createHmac,timingSafeEqual} from "node:crypto";
 import {jsonRequest,getVideo} from "./providers.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission} from "./credits.js";
@@ -139,7 +140,7 @@ export function installCreators(app,{db,reserve,shopProfile,currentPlan}){
   const profile=await shopProfile(req);
   const plan=await creatorPlan(req);
   const result=await reserve(req.shop,async c=>{
-   await ensureAccount(c,req.shop,profile);
+   await ensureAccount(c,req.shop,profile);await syncMonthlyCredits(c,req.shop,plan);
    const {rows:[old]}=await c.query("select "+fields+",deleted_at from creatorvex.ai_creators where shop=$1 and idempotency_key=$2",[req.shop,key]);
    if(old?.deleted_at)throw fail(409,"This generation was deleted; the same request cannot be reused.");if(old)return {row:old,existing:true};
    const {rows:[n]}=await c.query("select count(*) filter(where shop=$1)::int as own,count(*)::int as total from creatorvex.ai_creators where not is_default and created_at>now()-interval '24 hours'",[req.shop]);
@@ -147,7 +148,7 @@ export function installCreators(app,{db,reserve,shopProfile,currentPlan}){
    const {rows:personal}=await c.query("select status,is_default from creatorvex.ai_creators where shop=$1 and not is_default and deleted_at is null and status in ('submitting','queued','in_progress','completed')",[req.shop]);
    assertCreatorQuota(personal,plan);
    const {rows:[row]}=await c.query("insert into creatorvex.ai_creators(shop,name,prompt,gender,age,idempotency_key,credits_charged) values($1,$2,$3,$4,$5,$6,1) returning "+fields,[req.shop,input.name,input.prompt,input.gender,input.age,key]);
-   await debitCredits(c,req.shop,row.id,CREATOR_COST);return {row,existing:false};
+   await debitCredits(c,req.shop,row.id,CREATOR_COST,{allowMonthly:plan.available!==false&&plan.pro});return {row,existing:false};
   });
   if(result.existing)return res.json(view(result.row));
   const row={...result.row,shop:req.shop};

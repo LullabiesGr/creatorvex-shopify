@@ -1,5 +1,5 @@
 // All mutations use a server-controlled transaction. Never trust client prices or balances.
-export const WELCOME_CREDITS=10;
+export const WELCOME_CREDITS=20;
 export const CREDIT_VALUE_CENTS=20;
 const fail=(statusCode,message)=>Object.assign(new Error(message),{statusCode});
 export function generationCredits(amount){
@@ -17,15 +17,22 @@ export async function ensureAccount(c,shop,profile){
  if(!account)throw fail(409,"Shop identity changed. Contact support.");
  return account.credits;
 }
-export async function debitCredits(c,shop,jobId,credits){
+export async function debitCredits(c,shop,jobId,credits,{allowMonthly=true}={}){
  const amount=generationCredits(credits);
- const {rows:[account]}=await c.query("update creatorvex.shop_accounts set credits=credits-$2 where shop=$1 and credits >= $2 and uninstalled_at is null returning credits",[shop,amount]);
+ const {rows:[grant]}=await c.query("select id,remaining from creatorvex.pro_credit_grants where shop=$1 and period_start<=now() and period_end>now() and revoked_at is null and $2 order by period_end desc limit 1 for update",[shop,allowMonthly]);
+ const monthly=Math.min(amount,grant?.remaining||0),permanent=amount-monthly;
+ const {rows:[account]}=await c.query("update creatorvex.shop_accounts set credits=credits-$2 where shop=$1 and credits >= $2 and uninstalled_at is null returning credits",[shop,permanent]);
  if(!account)throw fail(402,"Not enough credits. This video needs "+amount+" credits.");
- await c.query("insert into creatorvex.credit_ledger(shop,job_id,kind,delta) values($1,$2,'generation',$3)",[shop,jobId,-amount]);
- return account.credits;
+ if(monthly)await c.query("update creatorvex.pro_credit_grants set remaining=remaining-$2 where id=$1 and shop=$3",[grant.id,monthly,shop]);
+ await c.query("insert into creatorvex.credit_ledger(shop,job_id,kind,delta,pro_grant_id,pro_credits) values($1,$2,'generation',$3,$4,$5)",[shop,jobId,-amount,monthly?grant.id:null,monthly]);
+ return account.credits+(grant?.remaining||0)-monthly;
 }
 export async function refundBeforeSubmission(c,shop,jobId){
- const result=await c.query("insert into creatorvex.credit_ledger(shop,job_id,kind,delta) select shop,job_id,'refund',-delta from creatorvex.credit_ledger where shop=$1 and job_id=$2 and kind='generation' on conflict do nothing returning delta",[shop,jobId]);
- if(result.rowCount)await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",[shop,result.rows[0].delta]);
+ const result=await c.query("insert into creatorvex.credit_ledger(shop,job_id,kind,delta,pro_grant_id,pro_credits) select shop,job_id,'refund',-delta,pro_grant_id,pro_credits from creatorvex.credit_ledger where shop=$1 and job_id=$2 and kind='generation' on conflict do nothing returning delta,pro_grant_id,pro_credits",[shop,jobId]);
+ if(result.rowCount){
+  const row=result.rows[0],permanent=row.delta-row.pro_credits;
+  if(permanent)await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",[shop,permanent]);
+  if(row.pro_credits)await c.query("update creatorvex.pro_credit_grants set remaining=least(100,remaining+$2) where id=$1 and shop=$3 and period_end>now() and revoked_at is null",[row.pro_grant_id,row.pro_credits,shop]);
+ }
  return Boolean(result.rowCount);
 }

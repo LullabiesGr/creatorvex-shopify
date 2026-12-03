@@ -6,7 +6,8 @@ import {installAnalytics} from "./analytics.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
-import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
+import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
+import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
 import {installImagePublishing} from "./image-publishing.js";
@@ -176,6 +177,7 @@ async function currentPlan(req){
  const state=planFromSubscription(activePro(await admin(req,subscriptionQuery,{}),{allowTest:billingTest()}));
  return state;
 }
+async function walletPlan(req){try{return await currentPlan(req)}catch{return {pro:false,available:false}}}
 async function requirePro(req){
  let state;try{state=await currentPlan(req)}catch{throw fail(503,"Shopify billing verification unavailable. Try again later.")}
  if(!state.pro)throw fail(403,"CreatorVex Pro is required for the Video Showcase.");
@@ -217,7 +219,8 @@ app.get("/api/billing",async(req,res)=>{
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
  const state=await currentPlan(req);if(state.pro){try{await offlineToken(req.shop,req)}catch{state.storefrontUnavailable=true}}
  entitlementCache.delete(req.shop);
- res.json({...state,testMode:billingTest(),creditValueCents:CREDIT_VALUE_CENTS});
+ await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));
+ res.json({...state,testMode:billingTest(),creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
 });
 app.post("/api/billing/start",async(req,res)=>{
  const kind=req.body?.kind;if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");
@@ -266,16 +269,16 @@ app.post("/api/billing/cancel",async(req,res)=>{
  const state=await currentPlan(req);if(!state.pro)return res.json({pro:false});
  const data=await admin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:true){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
  if(data.appSubscriptionCancel?.userErrors?.length||!data.appSubscriptionCancel?.appSubscription?.id)throw fail(502,"Shopify could not confirm cancellation.");
- entitlementCache.delete(req.shop);await reconcile(req);res.json(await currentPlan(req))
+ entitlementCache.delete(req.shop);await reconcile(req);const plan=await currentPlan(req);await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,plan));res.json(plan)
 });
 app.get("/api/account",async(req,res)=>{
  const profile=await shopProfile(req);
  await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
- const {rows:[a]}=await db.query("select credits from creatorvex.shop_accounts where shop=$1",[req.shop]);
- res.json({credits:a.credits,creditValueCents:CREDIT_VALUE_CENTS});
+ const plan=await walletPlan(req);const balance=await reserve(req.shop,async c=>{await syncMonthlyCredits(c,req.shop,plan);return walletBalance(c,req.shop,{allowMonthly:plan.available!==false&&plan.pro})});
+ res.json({...balance,pro:plan.pro,available:plan.available,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS});
 });
 installCreators(app,{db,reserve,shopProfile,currentPlan});
-const previewWorker=installPreviews(app,{db,reserve,shopProfile});
+const previewWorker=installPreviews(app,{db,reserve,shopProfile,walletPlan});
 installAnalytics(app,{db,currentPlan});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
 installAdminSupport(app,{db,reserve,shopProfile,billingTest});
@@ -323,9 +326,11 @@ app.post("/api/jobs",async(req,res)=>{
   let s;try{s=settings(req.body||{})}catch(e){throw fail(400,e.message)}
   if(!uuid.test(conceptSetId||"")||!uuid.test(idempotencyKey||"")||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3)throw fail(400,"Invalid selection.");
   // Recheck the live Shopify grant before reserving any paid video request.
-  const profile=await shopProfile(req);
+  const profile=await shopProfile(req),plan=await walletPlan(req);
   const {job,set,existing,sceneDirection,finalPlan}=await reserve(req.shop,async c=>{
-    const balance=await ensureAccount(c,req.shop,profile);
+    await ensureAccount(c,req.shop,profile);await syncMonthlyCredits(c,req.shop,plan);
+    const allowMonthly=plan.available!==false&&plan.pro;
+    const {credits:balance}=await walletBalance(c,req.shop,{allowMonthly});
     const previous=await c.query("select "+publicJob+" from creatorvex.jobs where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
     if(previous.rows[0])return {job:previous.rows[0],existing:true};
     if(req.body.expectedCredits!==s.credits)throw fail(409,"Credit price changed. Reload the app and confirm the new price.");
@@ -342,7 +347,7 @@ app.post("/api/jobs",async(req,res)=>{
      else{const refs=s.model.mode==="first_frame"?set.product.images.slice(0,1):set.product.images.slice(0,3);if(JSON.stringify(req.body.confirmedImages)!==JSON.stringify(refs))throw Error("Confirm the exact product reference photos before generating.");if(set.purpose==="ugc")assertUgcConfirmation(set.product,s,req.body);}
     }catch(e){throw fail(400,e.message)}
     if(set.purpose==="ugc"){if(s.audio!==true)throw fail(400,"UGC requires audio.");await assertCreatorCurrent(c,req.shop,set.product.creator);}
-    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits);return {job,set,existing:false,sceneDirection,finalPlan}
+    const {rows:[job]}=await c.query("insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,$3,$4,'submitting',$5,$6,$7,$8) returning "+publicJob,[req.shop,conceptSetId,conceptIndex,idempotencyKey,s.model.id,s.duration,s.ratio,s.resolution]);await debitCredits(c,req.shop,job.id,s.credits,{allowMonthly});return {job,set,existing:false,sceneDirection,finalPlan}
   });
   if(existing)return res.json(job);
   let prompt;

@@ -1,3 +1,4 @@
+import {syncMonthlyCredits} from "./monthly-credits.js";
 import {createHmac,timingSafeEqual} from "node:crypto";
 import {ensureAccount,debitCredits,refundBeforeSubmission} from "./credits.js";
 import {assertCreatorCurrent,imageType} from "./creators.js";
@@ -23,7 +24,7 @@ export function validPreviewSignature(id,digest,exp,sig,secret,now=Date.now()){
  return typeof id==="string"&&uuid.test(id)&&typeof digest==="string"&&/^[a-f0-9]{64}$/.test(digest)&&typeof exp==="string"&&/^\d{1,12}$/.test(exp)&&Number(exp)>Math.floor(now/1000)&&typeof sig==="string"&&/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,"hex"),Buffer.from(sigFor(id,digest,exp,secret),"hex"));
 }
 const view=r=>({...r,image_url:r.image_bytes?"data:image/jpeg;base64,"+r.image_bytes.toString("base64"):null,reference_url:r.digest&&r.status==="completed"?previewLink(r.id,r.digest):null,digest:undefined,image_bytes:undefined});
-export function installPreviews(app,{db,reserve,shopProfile}){
+export function installPreviews(app,{db,reserve,shopProfile,walletPlan}){
  async function failPreview(shop,id,msg,stale=false){
   return reserve(shop,async c=>{const r=await c.query("update creatorvex.scene_previews set status='failed',error_message=$1,updated_at=now() where id=$2 and shop=$3 and status='processing'"+(stale?" and updated_at<now()-interval '5 minutes'":"")+" returning id",[msg,id,shop]);if(r.rowCount)await refundBeforeSubmission(c,shop,id)});
  }
@@ -83,9 +84,9 @@ export function installPreviews(app,{db,reserve,shopProfile}){
  app.post("/api/previews",async(req,res)=>{
   const {conceptSetId,conceptIndex,idempotencyKey,expectedCredits}=req.body||{},direction=req.body?.direction??"";
   if(typeof conceptSetId!=="string"||!uuid.test(conceptSetId)||typeof idempotencyKey!=="string"||!uuid.test(idempotencyKey)||!Number.isInteger(conceptIndex)||conceptIndex<0||conceptIndex>3||expectedCredits!==PREVIEW_COST||typeof direction!=="string"||direction.length>500)throw fail(400,"Invalid preview request.");
-  const profile=await shopProfile(req);await recover(req.shop);
+  const profile=await shopProfile(req),plan=await walletPlan(req);await recover(req.shop);
   const result=await reserve(req.shop,async c=>{
-   await ensureAccount(c,req.shop,profile);
+   await ensureAccount(c,req.shop,profile);await syncMonthlyCredits(c,req.shop,plan);
    const {rows:[prior]}=await c.query("select "+columns+" from creatorvex.scene_previews where shop=$1 and idempotency_key=$2",[req.shop,idempotencyKey]);
    if(prior)return {row:prior};
    const {rows:[set]}=await c.query("select * from creatorvex.concept_sets where id=$1 and shop=$2",[conceptSetId,req.shop]);
@@ -95,7 +96,7 @@ export function installPreviews(app,{db,reserve,shopProfile}){
    const {rows:[usage]}=await c.query("select count(*) filter(where shop=$1)::int as own,count(*)::int as total,count(*) filter(where shop=$1 and status='processing')::int as pending from creatorvex.scene_previews where not auto_preview and created_at>now()-interval '24 hours'",[req.shop]);
    if(usage.own>=10||usage.total>=100||usage.pending>=2)throw fail(429,"Preview generation capacity reached. Try again later.");
    const {rows:[row]}=await c.query("insert into creatorvex.scene_previews(shop,concept_set_id,concept_index,idempotency_key,direction,status) values($1,$2,$3,$4,$5,'processing') returning "+columns,[req.shop,conceptSetId,conceptIndex,idempotencyKey,direction.trim()]);
-   await debitCredits(c,req.shop,row.id,PREVIEW_COST);return {row,set,concept};
+   await debitCredits(c,req.shop,row.id,PREVIEW_COST,{allowMonthly:plan.available!==false&&plan.pro});return {row,set,concept};
   });
   res.status(202).json(result.row);
   if(result.set)void run({...result.row,shop:req.shop},result.set,result.concept);
