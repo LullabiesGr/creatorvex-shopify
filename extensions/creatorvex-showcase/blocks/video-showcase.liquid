@@ -1,7 +1,10 @@
 {% assign display_settings = app.metafields.creatorvex.display_settings.value %}
 {% assign showcase_heading = display_settings.heading | default: block.settings.heading %}
 {% assign showcase = product.metafields["$app:showcase"].video_showcase.value %}
-{% if product and showcase.videos.size > 0 %}
+{% assign video_count = showcase.videos.size | default: 0 %}
+{% assign image_count = showcase.images.size | default: 0 %}
+{% assign media_count = video_count | plus: image_count %}
+{% if product and media_count > 0 %}
   <section class="cvx-showcase" hidden data-cvx-showcase data-product-id="{{ product.id }}" data-autoplay="{{ display_settings.autoplay }}" data-loop="{{ display_settings.loop }}" data-size="{{ display_settings.size | default: 'compact' }}" data-cvx-design="{{ request.design_mode }}" data-layout="{{ display_settings.layout | default: showcase.layout | escape }}" aria-label="{{ showcase_heading | escape }}" {{ block.shopify_attributes }}>
     {% if showcase_heading != blank %}<h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>{% endif %}
     
@@ -16,11 +19,21 @@
           </div>
         {% endif %}
       {% endfor %}
+      {% for photo in showcase.images limit: 12 %}
+        {% if photo.url != blank %}
+          <div class="cvx-item" role="listitem">
+            <button type="button" class="cvx-preview" data-cvx-open data-file-id="{{ photo.id | escape }}" data-image="{{ photo.url | escape }}" data-title="{{ photo.title | escape }}" aria-label="View image: {{ photo.title | escape }}">
+              <img data-cvx-src="{{ photo.url | escape }}" loading="lazy" width="240" height="320" alt="{{ photo.title | escape }}">
+            </button>
+          </div>
+        {% endif %}
+      {% endfor %}
     </div>
     <div class="cvx-nav" hidden><button type="button" data-cvx-prev aria-label="Previous videos">‹</button><button type="button" data-cvx-next aria-label="Next videos">›</button></div>
-    <dialog class="cvx-dialog" aria-label="Product video player">
+    <dialog class="cvx-dialog" aria-label="Product media viewer">
       <button type="button" class="cvx-close" data-cvx-close aria-label="Close video">×</button>
       <video controls playsinline preload="none"></video>
+      <img data-cvx-image class="cvx-dialog-image" hidden alt="">
       <div class="cvx-dialog-nav"><button type="button" data-cvx-dialog-prev>Previous</button><button type="button" data-cvx-dialog-next>Next</button></div>
       {% if block.settings.show_product_link %}<button type="button" data-cvx-shop>Back to product options</button>{% endif %}
     </dialog>

@@ -209,8 +209,8 @@ function videoCard(job){
  const image=node("div","Product image");image.style.cssText="background:#eee;padding:12px 4px;text-align:center;border-radius:4px";
  const video=node("div","Video");video.style.cssText="background:#dcece3;border:1px solid #008060;padding:6px;text-align:center;border-radius:4px";
  const buy=node("div","Buy buttons");buy.style.cssText="background:#333;color:white;padding:5px;text-align:center;border-radius:4px";
- mock.append(image);if(mode==="gallery")mock.append(video);mock.append(buy);if(mode==="showcase")mock.append(video);
- tile.append(label,mock,node("small",mode==="gallery"?"In product media":"Example: below buy buttons"));preview.append(tile);
+ mock.append(image,video,buy);
+ tile.append(label,mock,node("small",mode==="gallery"?"In product media gallery":"In the product media area"));preview.append(tile);
  }card.append(preview);
  }
  return card
@@ -222,7 +222,7 @@ async function openShowcase(job,card){
   const state=await api("jobs/"+job.id+"/showcase");
   if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month, 7-day Shopify trial.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
   const select={value:(await api("showcase-settings")).layout,disabled:false};
-  const info=node("p",state.count+" video(s) in this product's showcase.");
+  const info=node("p",state.count+" media item(s) in this product's showcase.");
   const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing.");
   const add=button(state.added?"Published to showcase":"Add video to showcase",async()=>{
    if(!confirm(state.added?"Change the layout for this product?":"Publish this AI video to this product's showcase? This will not add it to the original gallery."))return;
@@ -232,7 +232,7 @@ async function openShowcase(job,card){
     for(let i=0;i<30&&panel.isConnected;i++){
      info.textContent="Preparing Shopify-hosted video…";
      const result=await api("jobs/"+job.id+"/publish",{destination:"showcase",layout:select.value});
-     if(result.status==="showcase_published"){state.added=true;add.hidden=true;add.textContent="Published to showcase";info.textContent="Video published to showcase. "+result.count+" video(s).";return}
+     if(result.status==="showcase_published"){state.added=true;add.hidden=true;add.textContent="Published to showcase";info.textContent="Video published to showcase. "+result.count+" media item(s).";return}
      if(result.status!=="processing"){info.textContent=result.error||"Status: "+result.status;return}
      await new Promise(r=>setTimeout(r,4000));
     }
@@ -243,11 +243,11 @@ async function openShowcase(job,card){
   const remove=button("Remove from showcase",async()=>{
    if(!confirm("Remove this video from the showcase? Its Shopify file and original gallery will not be deleted."))return;
    add.disabled=true;remove.disabled=true;select.disabled=true;
-   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.hidden=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" video(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
+   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.hidden=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" media item(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
   },"secondary");remove.disabled=!state.added;
   const setup=node("section",null,"cvx-showcase-setup");
   const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=mainSection";link.target="_blank";link.rel="noopener noreferrer";
-  setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Publish your video below."));
+  setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, position it in the product media area where your theme supports it, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Publish your video below."));
   panel.replaceChildren(node("h3","Video Showcase"),setup,help,info,add,remove);
  }catch(e){panel.replaceChildren(node("p",e.message))}
 }
@@ -300,20 +300,20 @@ $("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro"
 const showcaseLabels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
 const showcaseDemo=[{poster:"/static/cvx-product.svg",title:"Product detail"},{poster:"/static/cvx-scene.svg",title:"Lifestyle creative"},{poster:"/static/cvx-product.svg",title:"Product hero"}];
 let showcaseMedia={source:"demo",clips:showcaseDemo},showcaseRevision=0,showcaseDevice="desktop",showcaseChoices=[];
-function stopShowcasePreview(){for(const v of $("settingsPreview").querySelectorAll("video")){v.pause();v.removeAttribute("src");v.load()}const d=$("settingsPreview").querySelector("dialog");if(d?.open)d.close()}
+function stopShowcasePreview(){for(const s of $("settingsPreview").querySelectorAll(".cvx-showcase"))s.cleanupPreview?.();for(const v of $("settingsPreview").querySelectorAll("video")){v.pause();v.removeAttribute("src");v.load()}const d=$("settingsPreview").querySelector("dialog");if(d?.open)d.close()}
 function showcaseState(){return {layout:$("showcaseLayout").value||"carousel",size:$("showcaseSize").value||"compact",heading:$("showcaseHeading").value||"See it in action",autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked}}
 function buildShowcasePreview(state,clips,{mini=false}={}){
  const root=node("section",null,"cvx-showcase");root.dataset.layout=state.layout;root.dataset.size=state.size;
  const track=node("div",null,"cvx-track");track.setAttribute("role","list");
  const heading=node("h3",state.heading,"cvx-heading");if(!mini)root.append(heading);root.append(track);
- let dialog,player,inline,previous,next,activeIndex=0,opener;
+ let dialog,player,still,previous,next,activeIndex=0,opener;const previews=new Map(),visible=new Set();
  const items=clips.map((clip,i)=>{
   const item=node("div",null,"cvx-item");item.setAttribute("role","listitem");
-  const thumb=node(mini?"div":"button",null,"cvx-preview");if(!mini){thumb.type="button";thumb.setAttribute("aria-label","Play video "+(i+1)+": "+clip.title)}
-  if(clip.poster){const img=node("img");img.src=clip.poster;img.alt="";img.loading="lazy";img.addEventListener("error",()=>{img.remove();if(!mini&&clip.url&&!thumb.querySelector("video")){const v=node("video",null,"cvx-inline-preview");v.muted=true;v.playsInline=true;v.preload="metadata";v.src=clip.url;thumb.prepend(v)}},{once:true});thumb.append(img)}
-  if(!mini&&clip.url&&(i===0&&state.autoplay||!clip.poster)){
-   const v=node("video",null,"cvx-inline-preview");v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload="metadata";v.loop=!!state.loop;v.src=clip.url;v.setAttribute("aria-hidden","true");thumb.prepend(v);
-   if(i===0&&state.autoplay&&!matchMedia("(prefers-reduced-motion: reduce)").matches){inline=v;v.autoplay=true}
+  const thumb=node(mini?"div":"button",null,"cvx-preview");if(!mini){thumb.type="button";thumb.setAttribute("aria-label",(clip.type==="image"?"View image ":"Play video ")+(i+1)+": "+clip.title);if(clip.type==="image")thumb.dataset.image=clip.url}
+  if(clip.poster){const img=node("img");img.src=clip.poster;img.alt="";img.loading="lazy";img.addEventListener("error",()=>{img.remove();if(!mini&&clip.url&&clip.type!=="image"&&!thumb.querySelector("video")){const v=node("video",null,"cvx-inline-preview");v.muted=true;v.playsInline=true;v.preload="metadata";v.src=clip.url;thumb.prepend(v)}},{once:true});thumb.append(img)}
+  if(!mini&&clip.url&&clip.type!=="image"&&(state.autoplay||!clip.poster)){
+   const v=node("video",null,"cvx-inline-preview");v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload="metadata";v.loop=!!state.loop;v.setAttribute("aria-hidden","true");thumb.prepend(v);
+   if(state.autoplay&&!matchMedia("(prefers-reduced-motion: reduce)").matches){v.preload="none";v.style.visibility="hidden";v.addEventListener("loadeddata",()=>{v.style.visibility="visible"});previews.set(thumb,{v,url:clip.url})}else if(!clip.poster){v.src=clip.url}
    v.addEventListener("error",()=>v.remove(),{once:true});
   }
   if(!mini){thumb.disabled=!clip.url;thumb.addEventListener("click",()=>{opener=thumb;play(i)})}
@@ -324,9 +324,16 @@ function buildShowcasePreview(state,clips,{mini=false}={}){
  const sync=()=>{nav.hidden=!["carousel","stories"].includes(state.layout)||track.scrollWidth<=track.clientWidth+2;prevScroll.disabled=track.scrollLeft<=1;nextScroll.disabled=track.scrollLeft+track.clientWidth>=track.scrollWidth-2};
  const scroll=dir=>track.scrollBy({left:dir*Math.max(100,track.clientWidth*.8),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
  prevScroll.onclick=()=>scroll(-1);nextScroll.onclick=()=>scroll(1);track.addEventListener("scroll",sync,{passive:true});requestAnimationFrame(sync);if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(()=>{if(!root.isConnected){observer.disconnect();return}sync()});observer.observe(track)}
- dialog=node("dialog",null,"cvx-dialog");dialog.setAttribute("aria-label","Video preview");const close=node("button","×","cvx-close");close.type="button";close.setAttribute("aria-label","Close video");close.onclick=()=>dialog.close();player=node("video");player.controls=true;player.playsInline=true;player.preload="none";const controls=node("div",null,"cvx-dialog-nav");previous=node("button","Previous");next=node("button","Next");previous.type=next.type="button";previous.onclick=()=>play(activeIndex-1);next.onclick=()=>play(activeIndex+1);controls.append(previous,next);dialog.append(close,player,controls);root.append(dialog);
- function play(i){if(!clips[i]?.url)return;activeIndex=i;inline?.pause();player.pause();player.src=clips[i].url;player.setAttribute("aria-label",clips[i].title||"Product video");previous.disabled=i===0||!clips[i-1]?.url;next.disabled=i===clips.length-1||!clips[i+1]?.url;if(!dialog.open)dialog.showModal();player.play().catch(()=>{})}
- dialog.addEventListener("close",()=>{player.pause();player.removeAttribute("src");player.load();if(opener?.isConnected)opener.focus();if(inline?.isConnected&&state.autoplay)inline.play().catch(()=>{})});
+ dialog=node("dialog",null,"cvx-dialog");dialog.setAttribute("aria-label","Video preview");const close=node("button","×","cvx-close");close.type="button";close.setAttribute("aria-label","Close video");close.onclick=()=>dialog.close();player=node("video");player.controls=true;player.playsInline=true;player.preload="none";const controls=node("div",null,"cvx-dialog-nav");previous=node("button","Previous");next=node("button","Next");previous.type=next.type="button";previous.onclick=()=>play(activeIndex-1);next.onclick=()=>play(activeIndex+1);controls.append(previous,next);still=node("img",null,"cvx-dialog-image");still.hidden=true;dialog.append(close,player,still,controls);root.append(dialog);
+ function syncInline(){for(const [thumb,{v,url}] of previews){if(root.isConnected&&visible.has(thumb)&&!dialog.open&&!document.hidden){if(!v.getAttribute("src"))v.src=url;v.play().catch(()=>{})}else v.pause()}}
+ if(previews.size&&typeof IntersectionObserver!=="undefined"){
+  const observer=new IntersectionObserver(entries=>{if(!root.isConnected){observer.disconnect();return}for(const e of entries){if(e.isIntersecting&&e.intersectionRatio>=.6)visible.add(e.target);else visible.delete(e.target)}syncInline()},{threshold:[0,.6]});
+  for(const thumb of previews.keys())observer.observe(thumb);
+  document.addEventListener("visibilitychange",syncInline);
+  root.cleanupPreview=()=>{observer.disconnect();document.removeEventListener("visibilitychange",syncInline)};
+ }
+ function play(i){const clip=clips[i];if(!clip?.url)return;activeIndex=i;player.pause();player.removeAttribute("src");player.load();player.hidden=clip.type==="image";still.hidden=!player.hidden;if(player.hidden){still.src=clip.url;still.alt=clip.title||"Product image"}else{still.removeAttribute("src");player.src=clip.url;player.setAttribute("aria-label",clip.title||"Product video")}previous.disabled=i===0||!clips[i-1]?.url;next.disabled=i===clips.length-1||!clips[i+1]?.url;if(!dialog.open)dialog.showModal();syncInline();if(!player.hidden)player.play().catch(()=>{})}
+ dialog.addEventListener("close",()=>{player.pause();player.removeAttribute("src");player.load();if(opener?.isConnected)opener.focus();still.removeAttribute("src");syncInline()});
  return root;
 }
 function syncShowcaseChoices(){for(const [value,tile] of showcaseChoices)tile.setAttribute("aria-pressed",String($("showcaseLayout").value===value))}
@@ -343,7 +350,7 @@ function renderSettingsPreview(){
  const toolbar=node("div",null,"showcase-preview-toolbar");const copy=node("div");copy.append(node("strong","Live storefront layout"),node("small",showcaseMedia.source==="published"?"Published showcase · "+showcaseMedia.productTitle:showcaseMedia.source==="creations"?"Using your recent creations · illustrative grouping":showcaseMedia.source==="loading"?"Loading your videos…":"Sample artwork · publish videos to see your own media"));
  const devices=node("div",null,"showcase-device-switch");for(const [value,label] of [["desktop","Desktop"],["mobile","Mobile"]]){const btn=node("button",label);btn.type="button";btn.setAttribute("aria-pressed",String(showcaseDevice===value));btn.onclick=()=>{showcaseDevice=value;renderSettingsPreview()};devices.append(btn)}toolbar.append(copy,devices);
  const stage=node("div",null,"showcase-stage"),frame=node("div",null,"showcase-product-frame "+showcaseDevice);
- const eyebrow=node("div","PRODUCT PAGE PREVIEW","showcase-preview-eyebrow");const content=buildShowcasePreview(state,showcaseMedia.clips.length?showcaseMedia.clips:showcaseDemo);frame.append(eyebrow,content);stage.append(frame);
+ const eyebrow=node("div","PRODUCT PAGE PREVIEW","showcase-preview-eyebrow");const content=buildShowcasePreview(state,showcaseMedia.clips.length?showcaseMedia.clips:showcaseDemo);const mock=node("div",null,"preview-product-columns"),media=node("div",null,"preview-product-media"),photo=node("img");photo.src=showcaseMedia.productImage||"/static/cvx-product.svg";photo.alt="Product gallery photo";media.append(node("small","PRODUCT MEDIA"),photo,content);const details=node("div",null,"preview-product-details");details.append(node("small","PRODUCT INFORMATION"),node("h3",showcaseMedia.productTitle||"Example product"),node("p","Product details"),node("div","Add to cart","preview-buy-button"));mock.append(media,details);frame.append(eyebrow,mock);stage.append(frame);
  const note=node("p",showcaseMedia.source==="published"?"Preview uses your actual published showcase. Theme colors, fonts and product-column width may vary.":"Preview uses the storefront layout rules. Theme styling and actual product videos may vary.","showcase-preview-note");
  root.replaceChildren(toolbar,stage,note);
 }
@@ -632,7 +639,35 @@ async function loadSavedPreviews(current){
     if(p.direction)card.append(node("small",p.direction));
     const actions=node("div",null,"creator-actions");const open=node("a","View image");open.href=p.reference_url;open.target="_blank";open.rel="noopener noreferrer";
     const download=button("Download",async()=>{try{const row=await api("previews/"+p.id);if(!row.image_url)throw Error("Image unavailable.");const a=node("a");a.href=row.image_url;a.download="creatorvex-preview-"+p.id+".jpg";document.body.append(a);a.click();a.remove()}catch(e){notice(e.message,true)}},"secondary");
-    actions.append(open,download);card.append(actions);root.append(card)
+    actions.append(open,download);card.append(actions);
+    const status=node("p",p.gallery_published?"Added to product gallery":p.image_publish_error||"","image-publish-status");
+    let working=false;const gallery=button(p.gallery_published?"Added to product page":"Add to product page",()=>publishImage("gallery"),"secondary");
+    gallery.disabled=!!p.gallery_published||["unknown","uploading","linking"].includes(p.image_publish_status);
+    const showcase=button("Add to Showcase",()=>toggleShowcase(),"secondary"),showcasePanel=node("div",null,"image-showcase-panel");showcasePanel.hidden=true;
+    async function publishImage(destination,layout="carousel"){
+     if(working||!confirm(destination==="gallery"?"Add this AI image to the original product gallery? Existing images remain unchanged.":"Publish this AI image to the product showcase? Review the image for accuracy first."))return;
+     working=true;gallery.disabled=true;showcase.disabled=true;for(const b of showcasePanel.querySelectorAll("s-button"))b.disabled=true;
+     try{for(let i=0;i<30&&card.isConnected;i++){
+      status.textContent="Uploading or preparing Shopify image…";const result=await api("previews/"+p.id+"/publish",{destination,layout});
+      p.image_publish_status=result.status;
+      if(result.status==="published"){p.gallery_published=true;gallery.textContent="Added to product page";status.textContent="Image added to product gallery.";return}
+      if(result.status==="showcase_published"){status.textContent="Image added to showcase.";await loadShowcase();return}
+      if(result.status!=="processing"){status.textContent=result.error||"Status: "+result.status;return}
+      await new Promise(r=>setTimeout(r,4000));
+     }status.textContent="Still processing. Use the same button again to resume."}
+     catch(e){status.textContent=e.message}
+     finally{working=false;gallery.disabled=!!p.gallery_published||["unknown","uploading","linking"].includes(p.image_publish_status);showcase.disabled=false;for(const b of showcasePanel.querySelectorAll("s-button"))b.disabled=false}
+    }
+    async function loadShowcase(){
+     showcasePanel.replaceChildren(loading("Loading product showcase…"));
+     try{const state=await api("previews/"+p.id+"/showcase");showcasePanel.replaceChildren(node("p",state.count+" media item(s) in this product's showcase."));
+      if(state.added){const remove=button("Remove from showcase",async()=>{if(working||!confirm("Remove image from Showcase? The product gallery and Shopify file remain unchanged."))return;working=true;remove.disabled=true;try{await api("previews/"+p.id+"/showcase",{action:"remove"});status.textContent="Removed from showcase.";await loadShowcase()}catch(e){status.textContent=e.message}finally{working=false;remove.disabled=false}},"secondary");showcasePanel.append(remove)}
+      else if(state.billing?.pro){const s=await api("showcase-settings");showcasePanel.append(button("Publish image to showcase",()=>publishImage("showcase",s.layout)))}
+      else showcasePanel.append(node("p","CreatorVex Pro is required for Showcase."),button("View plans",openPlans,"secondary"));
+     }catch(e){showcasePanel.replaceChildren(node("p",e.message))}
+    }
+    async function toggleShowcase(){if(working)return;showcasePanel.hidden=!showcasePanel.hidden;if(!showcasePanel.hidden)await loadShowcase()}
+    const publishing=node("div",null,"creator-actions");publishing.append(gallery,showcase);card.append(status,publishing,showcasePanel);root.append(card)
    }
    if(!root.children.length)root.append(node("p","No saved previews yet."));
    more.hidden=r.nextOffset===null;if(r.nextOffset!==null)offset=r.nextOffset;
