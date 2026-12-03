@@ -386,7 +386,7 @@ $("closeSettings").onclick=()=>{showcaseRevision++;stopShowcasePreview();$("disp
 for(const id of ["showcaseLayout","showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"]){const el=$(id);el.addEventListener("change",renderSettingsPreview);if(id==="showcaseHeading")el.addEventListener("input",renderSettingsPreview)}
 $("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{layout:$("showcaseLayout").value,heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
 
-const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","settings","billing","creators","analytics","admin","support"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();if(page==="support")openSupport();}
+const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","settings","billing","creators","analytics","admin"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();}
 
 function creatorField(tag,label,value=""){
  const el=node(tag);el.setAttribute("label",label);el.value=String(value);return el
@@ -701,7 +701,7 @@ async function checkOwnerNav(){
  try{const r=await api("admin/access");if(r.admin&&!document.querySelector("s-app-nav [href='/admin']")){const link=node("s-link","Admin");link.setAttribute("href","/admin");document.querySelector("s-app-nav").append(link)}}catch{}
 }
 async function updateSupportUnread(){try{const r=await api("support/unread");$("supportUnread").hidden=!r.unread;$("supportUnread").textContent=String(r.unread||"")}catch{}}
-$("supportBubble").onclick=()=>{const q=new URLSearchParams(location.search);location.assign("/support"+(q.size?"?"+q:""))};
+
 function field(label,input){const box=node("label",null,"admin-field");box.append(node("span",label),input);return box}
 function nativeInput(type,value="",placeholder=""){const el=node("input");el.type=type;el.value=String(value);el.placeholder=placeholder;return el}
 async function openAdmin(){
@@ -712,7 +712,7 @@ async function openAdmin(){
  }catch(e){if(current===epoch)root.replaceChildren(node("p",e.message))}
 }
 async function renderPromos(root){
- clearTimeout(supportTimer);root.replaceChildren(loading("Loading discount codes…"));
+ clearTimeout(supportTimer);root.supportInstance=null;root.replaceChildren(loading("Loading discount codes…"));
  try{
   const r=await api("admin/promos");if(!root.isConnected)return;
   const form=node("form",null,"promo-form"),code=nativeInput("text","","WELCOME20"),kind=node("select"),percent=nativeInput("number",20),cycles=nativeInput("number",1),max=nativeInput("number"),expiry=nativeInput("datetime-local");
@@ -726,21 +726,21 @@ async function renderPromos(root){
   root.replaceChildren(node("h3","Create discount code"),node("p","One redemption per store per code. Discounts are confirmed in Shopify before charging. A paused code cannot be used for new checkouts."),form,node("h3","Existing codes"),list);
  }catch(e){root.replaceChildren(node("p",e.message))}
 }
-async function openSupport(){++epoch;$("supportPage").hidden=false;renderSupport($("supportContent"),false)}
+
 function renderSupport(root,isAdmin){
  clearTimeout(supportTimer);const instance=Symbol();root.supportInstance=instance;
  const heading=node("h2",isAdmin?"Support inbox":"CreatorVex Support");
  const shell=node("div",null,"support-shell"+(isAdmin?" admin-inbox":"")),threads=node("div",null,"support-threads"),room=node("div",null,"support-room");
  const title=node("strong",isAdmin?"Select a conversation":"Chat with our support team"),messages=node("div",null,"support-messages"),status=node("p",null,"support-status"),form=node("form",null,"support-compose"),body=node("textarea"),send=node("button","Send","admin-primary"),close=node("button","Close conversation","admin-secondary");body.maxLength=3000;body.placeholder="Write your message…";body.setAttribute("aria-label","Support message");send.type="submit";close.type="button";close.hidden=!isAdmin;form.append(body,send);
- room.append(title,messages,status,form,close);if(isAdmin)shell.append(threads);shell.append(room);root.replaceChildren(heading,node("p",isAdmin?"Messages from installed stores.":"Send a message here. Our team will reply in this conversation. Do not share passwords or payment details."),shell);
+ const contact=node("div",null,"support-contact");contact.hidden=true;room.append(title,contact,messages,status,form,close);if(isAdmin)shell.append(threads);shell.append(room);root.replaceChildren(heading,node("p",isAdmin?"Messages from installed stores.":"Send a message here. Our team will reply in this conversation. Do not share passwords or payment details."),shell);
  let selected="",sending=false,busy=false,lastId="",revision=0;
  const alive=()=>root.isConnected&&root.supportInstance===instance&&!(root.closest("[hidden]"));
  function paint(data){const bottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<60;const newest=data.messages.at(-1)?.id||"";if(newest===lastId&&messages.children.length)return;lastId=newest;messages.replaceChildren();if(!data.messages.length)messages.append(node("p","No messages yet."));for(const m of data.messages){const bubble=node("div",null,"support-message"+(m.sender===(isAdmin?"admin":"merchant")?" own":""));bubble.append(node("span",m.body),node("small",(m.sender==="admin"?"Support":"Merchant")+" · "+new Date(m.created_at).toLocaleString()));messages.append(bubble)}if(bottom||data.messages.length===1)messages.scrollTop=messages.scrollHeight}
  async function refresh(){
   if(!alive()||busy)return;busy=true;const rev=revision;try{
-   if(isAdmin){const r=await api("admin/support");if(!alive()||rev!==revision)return;threads.replaceChildren();if(!r.threads.length)threads.append(node("p","No conversations yet."));for(const t of r.threads){const b=node("button",null,"support-thread");b.type="button";b.setAttribute("aria-pressed",String(selected===t.shop));b.append(node("strong",(t.unread?"● ":"")+(t.store_name||t.shop)),node("small",t.shop+" · "+t.status),node("small",(t.preview||"").slice(0,100)));b.onclick=()=>{selected=t.shop;revision++;lastId="";messages.replaceChildren();title.textContent=t.shop;body.value="";void refresh()};threads.append(b)}if(!selected){form.hidden=true;close.hidden=true;return}}
+   if(isAdmin){const r=await api("admin/support");if(!alive()||rev!==revision)return;threads.replaceChildren();if(!r.threads.length)threads.append(node("p","No conversations yet."));for(const t of r.threads){const b=node("button",null,"support-thread");b.type="button";b.setAttribute("aria-pressed",String(selected===t.shop));b.append(node("strong",(t.unread?"● ":"")+(t.store_name||t.shop)),node("small",t.shop+" · "+t.status),node("small",(t.preview|| (t.contact_email?"Email reply requested":"")).slice(0,100)));b.onclick=()=>{selected=t.shop;revision++;lastId="";messages.replaceChildren();title.textContent=t.shop;body.value="";void refresh()};threads.append(b)}if(!selected){form.hidden=true;close.hidden=true;return}}
    form.hidden=false;close.hidden=!isAdmin;
-   const data=await api(isAdmin?"admin/support/thread?shop="+encodeURIComponent(selected):"support");if(!alive()||rev!==revision)return;paint(data);status.textContent=data.status==="closed"?"Conversation closed. Sending a message reopens it.":"";if(isAdmin)close.disabled=data.status==="closed";else void updateSupportUnread()
+   const data=await api(isAdmin?"admin/support/thread?shop="+encodeURIComponent(selected):"support");if(!alive()||rev!==revision)return;paint(data);contact.replaceChildren();contact.hidden=!data.contactEmail;if(data.contactEmail){const mail=node("a","Reply by email");mail.href="mailto:"+encodeURIComponent(data.contactEmail)+"?subject="+encodeURIComponent("CreatorVex Support");contact.append(node("strong","Email reply requested"),node("span",data.contactEmail),mail)}status.textContent=data.status==="closed"?"Conversation closed. Sending a message reopens it.":"";if(isAdmin)close.disabled=data.status==="closed";else void updateSupportUnread()
   }catch(e){if(alive())status.textContent=e.message}finally{busy=false;if(alive()){clearTimeout(supportTimer);supportTimer=setTimeout(refresh,4000)}}
  }
  form.onsubmit=async e=>{e.preventDefault();if(sending||!body.value.trim()||isAdmin&&!selected)return;sending=true;send.disabled=true;const value=body.value,shop=selected;try{await api(isAdmin?"admin/support/thread":"support",{body:value,...(isAdmin?{shop}:{})});if(selected===shop&&body.value===value)body.value="";await refresh()}catch(e){status.textContent=e.message}finally{sending=false;send.disabled=false}};
@@ -748,3 +748,44 @@ function renderSupport(root,isAdmin){
  void refresh();
 }
 void checkOwnerNav();void updateSupportUnread();setInterval(()=>{if(!document.hidden)void updateSupportUnread()},30000);
+
+function mountSupportWidget(){
+ const panel=$("supportWidget"),toggle=$("supportBubble"),messages=$("supportWidgetMessages"),form=$("supportWidgetForm"),body=$("supportWidgetBody"),email=$("supportEmail"),emailForm=$("supportEmailForm"),emailStatus=$("supportEmailStatus"),status=$("supportWidgetStatus");
+ let timer=null,loadingThread=false,sending=false,savingEmail=false,contactLoaded=false,emailDirty=false,lastSignature=null,revision=0;
+ const welcome="Hi! Welcome to CreatorVex. A member of our team will be with you as soon as possible. If you'd prefer a reply by email, leave your email address below. How can we help?";
+ function paint(rows){
+  const key=rows.map(m=>m.id).join(",");if(key===lastSignature)return;lastSignature=key;
+  const nearBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<80;
+  const hello=node("div",null,"support-message support-welcome");hello.append(node("small","CreatorVex · Automated welcome"),node("span",welcome));
+  const parts=[hello];for(const m of rows){const bubble=node("div",null,"support-message"+(m.sender==="merchant"?" own":""));bubble.append(node("span",m.body),node("small",(m.sender==="admin"?"Support":"You")+" · "+new Date(m.created_at).toLocaleString()));parts.push(bubble)}
+  messages.replaceChildren(...parts);if(nearBottom)messages.scrollTop=messages.scrollHeight;
+ }
+ function schedule(){clearTimeout(timer);if(!panel.hidden)timer=setTimeout(refresh,4000)}
+ async function refresh(){
+  if(panel.hidden||loadingThread)return;loadingThread=true;const rev=revision;clearTimeout(timer);
+  try{const data=await api("support");if(panel.hidden||rev!==revision)return;
+   paint(data.messages);if(!emailDirty&&!savingEmail){email.value=data.contactEmail||"";contactLoaded=true;emailStatus.textContent=data.contactEmail?"Saved. Our team can reply to this address.":"Leave an email if you'd like us to reply there."}
+   if(data.status==="closed")status.textContent="Conversation closed. Send a message to reopen it.";else if(!sending)status.textContent="";
+   void updateSupportUnread();
+  }catch(e){if(!panel.hidden&&rev===revision)status.textContent=e.message}
+  finally{loadingThread=false;schedule()}
+ }
+ function show(open){
+  if(open===!panel.hidden)return;revision++;panel.hidden=!open;toggle.setAttribute("aria-expanded",String(open));toggle.setAttribute("aria-label",open?"Minimize support chat":"Open support chat");
+  if(open){paint([]);lastSignature=null;void refresh();body.focus({preventScroll:true})}
+  else{clearTimeout(timer);toggle.focus({preventScroll:true});void updateSupportUnread()}
+ }
+ toggle.onclick=()=>show(panel.hidden);$("supportMinimize").onclick=()=>show(false);
+ panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();show(false)}});
+ email.oninput=()=>{emailDirty=true;emailStatus.textContent="Save to update your reply email."};
+ emailForm.onsubmit=async e=>{e.preventDefault();if(savingEmail)return;savingEmail=true;const save=emailForm.querySelector("button"),value=email.value.trim();save.disabled=true;
+  try{const result=await api("support/contact",{email:value});if(email.value.trim()===value){email.value=result.contactEmail||"";emailDirty=false;contactLoaded=true;emailStatus.textContent=result.contactEmail?"Saved. Our team can reply to this address.":"Email removed. You can still chat here."}void refresh()}
+  catch(e){emailStatus.textContent=e.message}finally{savingEmail=false;save.disabled=false}
+ };
+ form.onsubmit=async e=>{e.preventDefault();if(sending||!body.value.trim())return;sending=true;const send=form.querySelector("button"),value=body.value;send.disabled=true;status.textContent="Sending…";
+  try{await api("support",{body:value});if(body.value===value)body.value="";status.textContent="Message sent.";await refresh()}
+  catch(e){status.textContent=e.message}finally{sending=false;send.disabled=false}
+ };
+ if(page==="support")show(true);
+}
+mountSupportWidget();

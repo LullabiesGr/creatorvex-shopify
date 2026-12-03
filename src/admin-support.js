@@ -3,6 +3,13 @@ import {checkoutPrice,PRO_PRICE_CENTS} from "./billing.js";
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 export const OWNER_SHOP="afterwin.myshopify.com",OWNER_ID="gid://shopify/Shop/75411718301";
 export function isOwner(shop,profile){return shop===OWNER_SHOP&&profile?.myshopifyDomain===OWNER_SHOP&&profile?.id===OWNER_ID}
+export function normalizeContactEmail(value){
+ if(typeof value!=="string")throw fail(400,"Enter a valid email address.");
+ const email=value.trim();if(!email)return null;
+ if(email.length>254||!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(email))throw fail(400,"Enter a valid email address.");
+ const [local,domain]=email.split("@");if(local.length>64||local.startsWith(".")||local.endsWith(".")||local.includes("..")||domain.split(".").some(p=>p.length>63))throw fail(400,"Enter a valid email address.");
+ return local+"@"+domain.toLowerCase();
+}
 export function normalizePromo(value){if(value==null||value==="")return null;if(typeof value!=="string")throw fail(400,"Invalid discount code.");const code=value.trim().toUpperCase();if(!code)return null;if(!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code))throw fail(400,"Invalid discount code.");return code}
 export function promoInput(b){const code=normalizePromo(b?.code),kind=b?.kind,percent=b?.percentOff,cycles=b?.cycles??1,max=b?.maxUses??null;
  if(!code||!["pro","credits","both"].includes(kind)||!Number.isInteger(percent)||percent<1||percent>90||!Number.isInteger(cycles)||cycles<1||cycles>12||max!==null&&(!Number.isInteger(max)||max<1||max>100000))throw fail(400,"Invalid promotion settings.");
@@ -38,7 +45,7 @@ export function installAdminSupport(app,{db,reserve,shopProfile,billingTest}){
  const selectedShop=req=>{const shop=req.query.shop??req.body?.shop;if(typeof shop!=="string"||!shopPattern.test(shop))throw fail(400,"Choose a store.");return shop};
  async function readThread(shop,role){
   const column=role==="admin"?"admin_read_at":"merchant_read_at";
-  return reserve(shop,async c=>{const {rows:[t]}=await c.query("select status from creatorvex.support_threads where shop=$1",[shop]);const {rows}=await c.query("select id,sender,body,created_at from (select id,sender,body,created_at from creatorvex.support_messages where shop=$1 order by created_at desc,id desc limit 200) recent order by created_at,id",[shop]);if(rows.length)await c.query("update creatorvex.support_threads set "+column+"=greatest("+column+",$2) where shop=$1",[shop,rows[rows.length-1].created_at]);return {status:t?.status||"open",messages:rows}})
+  return reserve(shop,async c=>{const {rows:[t]}=await c.query("select status,contact_email,contact_updated_at from creatorvex.support_threads where shop=$1",[shop]);const {rows}=await c.query("select id,sender,body,created_at from (select id,sender,body,created_at from creatorvex.support_messages where shop=$1 order by created_at desc,id desc limit 200) recent order by created_at,id",[shop]);if(t){const seen=rows.at(-1)?.created_at||null;await c.query("update creatorvex.support_threads set "+column+"=greatest("+column+",coalesce($2::timestamptz,'-infinity'),case when $3 then coalesce(contact_updated_at,'-infinity') else '-infinity' end) where shop=$1",[shop,seen,role==="admin"])}return {status:t?.status||"open",messages:rows,contactEmail:t?.contact_email||null}})
  }
  async function send(shop,role,body){
   const msg=typeof body==="string"?body.trim():"";if(!msg||msg.length>3000)throw fail(400,"Enter a message of 1–3000 characters.");
@@ -48,8 +55,17 @@ export function installAdminSupport(app,{db,reserve,shopProfile,billingTest}){
  }
  app.get("/api/support",async(req,res)=>{await account(req);res.json(await readThread(req.shop,"merchant"))});
  app.post("/api/support",async(req,res)=>{await account(req);res.json(await send(req.shop,"merchant",req.body?.body))});
+ app.post("/api/support/contact",async(req,res)=>{
+  const email=normalizeContactEmail(req.body?.email);await account(req);
+  await reserve(req.shop,async c=>{
+   const {rows:[t]}=await c.query("select contact_email,contact_updated_at from creatorvex.support_threads where shop=$1",[req.shop]);
+   if((t?.contact_email||null)===email)return;
+   if(t?.contact_updated_at&&Date.now()-new Date(t.contact_updated_at).getTime()<5000)throw fail(429,"Please wait a moment before changing your email.");
+   await c.query("insert into creatorvex.support_threads(shop,contact_email,contact_updated_at) values($1,$2,now()) on conflict(shop) do update set contact_email=excluded.contact_email,contact_updated_at=now(),updated_at=now(),status=case when excluded.contact_email is not null then 'open' else creatorvex.support_threads.status end",[req.shop,email]);
+  });res.json({contactEmail:email})
+ });
  app.get("/api/support/unread",async(req,res)=>{const {rows:[r]}=await db.query("select count(*)::int as unread from creatorvex.support_messages m join creatorvex.support_threads t on t.shop=m.shop where m.shop=$1 and m.sender='admin' and m.created_at>t.merchant_read_at",[req.shop]);res.json(r)});
- app.get("/api/admin/support",async(req,res)=>{await owner(req);const {rows}=await db.query("select t.shop,t.status,t.updated_at,a.store_name,(select body from creatorvex.support_messages m where m.shop=t.shop order by m.created_at desc,m.id desc limit 1) as preview,exists(select 1 from creatorvex.support_messages m where m.shop=t.shop and m.sender='merchant' and m.created_at>t.admin_read_at) as unread from creatorvex.support_threads t join creatorvex.shop_accounts a on a.shop=t.shop where a.uninstalled_at is null order by t.updated_at desc limit 200");res.json({threads:rows})});
+ app.get("/api/admin/support",async(req,res)=>{await owner(req);const {rows}=await db.query("select t.shop,t.status,t.updated_at,t.contact_email,a.store_name,(select body from creatorvex.support_messages m where m.shop=t.shop order by m.created_at desc,m.id desc limit 1) as preview,(exists(select 1 from creatorvex.support_messages m where m.shop=t.shop and m.sender='merchant' and m.created_at>t.admin_read_at) or coalesce(t.contact_updated_at>t.admin_read_at,false)) as unread from creatorvex.support_threads t join creatorvex.shop_accounts a on a.shop=t.shop where a.uninstalled_at is null order by t.updated_at desc limit 200");res.json({threads:rows})});
  app.get("/api/admin/support/thread",async(req,res)=>{await owner(req);res.json(await readThread(selectedShop(req),"admin"))});
  app.post("/api/admin/support/thread",async(req,res)=>{await owner(req);const shop=selectedShop(req);if(req.body?.action==="close"){await db.query("update creatorvex.support_threads set status='closed' where shop=$1",[shop]);return res.json({ok:true})}res.json(await send(shop,"admin",req.body?.body))});
 }
