@@ -74,19 +74,29 @@ function modeExample(kind){
  const root=node("div",null,"mode-example");root.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:12px 0;align-items:start";root.hidden=true;root.style.display="none";
  const makeColumn=(label,media)=>{const col=node("div");col.style.cssText="min-width:0;display:grid;gap:6px";col.append(node("small",label),media);return col};
  const img=node("img");img.alt="Example reference image";img.loading="eager";img.style.cssText="width:100%;aspect-ratio:2/3;object-fit:contain;background:#f4f4f4;border-radius:8px;display:block";
- const video=node("video");video.controls=true;video.playsInline=true;video.preload="none";video.poster=base+"-input.jpg";video.style.cssText=img.style.cssText;video.setAttribute("aria-label","Example generated video");
- const failed=()=>{root.hidden=true;root.style.display="none"};
+ const exampleVideo=(src,poster,label)=>{
+  const video=node("video");video.controls=true;video.playsInline=true;video.preload="none";video.poster=poster;video.style.cssText=img.style.cssText;video.setAttribute("aria-label",label);
+  video.addEventListener("error",()=>{video.replaceWith(node("small","Example video unavailable."))},{once:true});
+  video.addEventListener("play",()=>{for(const other of document.querySelectorAll(".mode-example video"))if(other!==video)other.pause()});
+  video.src=src;return video;
+ };
+ if(kind==="recreate"){
+  for(const [side,label] of [["before","Before · Reference video"],["after","After · New product"]]){
+   const path="/static/mode-examples/recreate-"+side;
+   root.append(makeColumn(label,exampleVideo(path+".mp4",path+".jpg",label)));
+  }
+  root.hidden=false;root.style.display="grid";return root;
+ }
  img.addEventListener("load",()=>{root.hidden=false;root.style.display="grid"},{once:true});
- img.addEventListener("error",failed,{once:true});video.addEventListener("error",()=>{video.replaceWith(node("small","Example video unavailable."))},{once:true});
- video.addEventListener("play",()=>{for(const other of document.querySelectorAll(".mode-example video"))if(other!==video)other.pause()});
- root.append(makeColumn("Reference image",img),makeColumn("Generated video",video));img.src=base+"-input.jpg";video.src=base+"-output.mp4";return root;
+ img.addEventListener("error",()=>{root.hidden=true;root.style.display="none"},{once:true});
+ root.append(makeColumn("Reference image",img),makeColumn("Generated video",exampleVideo(base+"-output.mp4",base+"-input.jpg","Example generated video")));img.src=base+"-input.jpg";return root;
 }
 function choosePurpose(p){
  ++epoch;chosen=p;selection=null;notice();show("conceptSection");$("chosen").textContent=p.title;
  const make=(title,desc,kind)=>{const a=node("article",null,"tile");a.append(node("h3",title),node("p",desc),modeExample(kind),button("Choose",()=>{purpose=kind;concepts(p)}));return a};
  $("concepts").replaceChildren(make("Cinematic Ads","Cinematic, viral and impossible product commercials for social ads.","advertising"),make("Product Showcase","Clean product details and lifestyle motion for your Shopify gallery.","showcase"));
  const ugc=node("article",null,"tile");ugc.append(node("h3","UGC Video"),node("p","Choose a reusable AI creator to present your product."),modeExample("ugc"),button("Choose AI creator",()=>mountUgc(p)));$("concepts").append(ugc);
- const recreate=node("article",null,"tile");recreate.append(node("h3","Recreate"),node("p","Use a reference video to create a new ad with your product."),button("Choose Recreate",()=>{
+ const recreate=node("article",null,"tile");recreate.append(node("h3","Recreate"),node("p","See the same shot with a new product in this illustrated example."),modeExample("recreate"),button("Choose Recreate",()=>{
   const current=++epoch;recreateStudio($("concepts"),p,api,async id=>{if(current!==epoch)return;show("videoSection");$("videoResult").replaceChildren(loading("Preparing your video…"));await refreshCredits();await poll(id,current)});
  }));$("concepts").append(recreate);
  const custom=node("article",null,"tile");const field=node("s-text-area");field.setAttribute("label","Your video prompt");field.setAttribute("max-length","2000");field.setAttribute("placeholder","Describe the scene, camera movement, lighting and product action…");const mode=node("s-select");mode.setAttribute("label","Video purpose");for(const [v,t] of [["advertising","Advertising video"],["showcase","Product showcase"]]){const o=node("s-option",t);o.value=v;mode.append(o)}mode.value="advertising";custom.append(node("h3","Write your own prompt"),node("p","Use your own instructions instead of AI-generated concepts. Your product photos remain the reference."),mode,field,button("Continue with custom prompt",()=>{const value=String(field.value||"").trim();if(!value||value.length>2000){notice("Enter a prompt of 1–2000 characters.",true);return}purpose=mode.value||"advertising";concepts(p,value)}));$("concepts").append(custom);
