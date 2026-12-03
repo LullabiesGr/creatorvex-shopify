@@ -762,7 +762,7 @@ async function openAdmin(){
  const current=++epoch,root=$("adminContent");$("adminPage").hidden=false;root.replaceChildren(loading("Verifying owner access…"));
  try{const access=await api("admin/access");if(current!==epoch)return;if(!access.admin){root.replaceChildren(node("p","Owner access required."));return}
   const head=node("div",null,"heading");head.append(node("h2","CreatorVex Admin"),node("span","Afterwin only","pill"));
-  const tabs=node("div",null,"admin-tabs"),content=node("div");const promos=button("Discount codes",()=>renderPromos(content),"secondary"),support=button("Support inbox",()=>renderSupport(content,true),"secondary");tabs.append(promos,support);root.replaceChildren(head,tabs,content);renderPromos(content);
+  const tabs=node("div",null,"admin-tabs"),content=node("div");const promos=button("Discount codes",()=>renderPromos(content),"secondary"),support=button("Support inbox",()=>renderSupport(content,true),"secondary"),inspiration=button("Inspiration Showcase",()=>renderInspirationAdmin(content),"secondary");tabs.append(promos,support,inspiration);root.replaceChildren(head,tabs,content);renderPromos(content);
  }catch(e){if(current===epoch)root.replaceChildren(node("p",e.message))}
 }
 async function renderPromos(root){
@@ -843,3 +843,67 @@ function mountSupportWidget(){
  if(page==="support")show(true);
 }
 mountSupportWidget();
+
+const inspirationCategoryNames={ugc:"UGC",advertising:"Cinematic Ad",showcase:"Product Showcase"};
+async function mountInspiration(){
+ const root=$("heroInspiration"),hero=root.closest(".hero"),v=$("inspirationVideo");
+ if(hero.hidden)return;
+ try{
+  const {videos}=await api("inspiration");if(!Array.isArray(videos)||!videos.length||hero.hidden)return;
+  let index=0,visible=false,userPaused=matchMedia("(prefers-reduced-motion: reduce)").matches,failed=new Set();
+  const play=$("inspirationPlay"),prev=$("inspirationPrevious"),next=$("inspirationNext");
+  v.muted=true;v.defaultMuted=true;v.playsInline=true;
+  const sync=()=>{play.textContent=v.paused?"Play":"Pause";play.setAttribute("aria-label",v.paused?"Play inspiration video":"Pause inspiration video")};
+  function resume(){if(visible&&!document.hidden&&!hero.hidden&&!userPaused){const p=v.play();if(p)p.catch(sync)}else v.pause();sync()}
+  function select(n){index=(n+videos.length)%videos.length;const clip=videos[index];v.pause();v.src=clip.url;v.loop=videos.length===1;v.load();$("inspirationTitle").textContent=clip.title;$("inspirationCategory").textContent=inspirationCategoryNames[clip.category]||"";$("inspirationCount").textContent=(index+1)+" / "+videos.length;resume()}
+  function step(dir){for(let i=1;i<=videos.length;i++){const n=(index+dir*i+videos.length*2)%videos.length;if(!failed.has(n)){select(n);return}}root.hidden=true;hero.classList.remove("with-inspiration");v.pause()}
+  prev.hidden=next.hidden=videos.length<2;prev.onclick=()=>step(-1);next.onclick=()=>step(1);
+  play.onclick=()=>{if(v.paused){userPaused=false;v.play().catch(sync)}else{userPaused=true;v.pause()}sync()};
+  v.addEventListener("play",sync);v.addEventListener("pause",sync);v.addEventListener("ended",()=>step(1));v.addEventListener("error",()=>{failed.add(index);step(1)});
+  root.hidden=false;hero.classList.add("with-inspiration");
+  if("IntersectionObserver" in window){const obs=new IntersectionObserver(entries=>{visible=!!entries[0]?.isIntersecting;resume()},{threshold:.25});obs.observe(root)}else visible=true;
+  document.addEventListener("visibilitychange",resume);select(0);
+ }catch{}
+}
+async function renderInspirationAdmin(root){
+ clearTimeout(supportTimer);root.supportInstance=null;
+ const instance=Symbol();root.inspirationInstance=instance;
+ const alive=()=>root.isConnected&&root.inspirationInstance===instance&&root.querySelector(".inspiration-admin")===shell;
+ const shell=node("div",null,"inspiration-admin");root.replaceChildren(shell);shell.append(loading("Loading Inspiration Showcase…"));
+ try{
+  const data=await api("admin/inspiration");if(!alive())return;
+  const form=node("form",null,"inspiration-admin-form"),title=nativeInput("text","","e.g. Skincare UGC"),category=node("select"),file=nativeInput("file"),status=node("p",null,"inspiration-status");
+  title.required=true;title.maxLength=80;file.accept="video/mp4,.mp4";file.required=true;for(const [v,t] of Object.entries(inspirationCategoryNames)){const o=node("option",t);o.value=v;category.append(o)}
+  const upload=node("button","Upload MP4","admin-primary");upload.type="submit";upload.disabled=data.videos.length>=data.maxVideos;
+  form.append(field("Title",title),field("Category",category),field("MP4 video (up to 15 MiB)",file),upload,status);
+  form.onsubmit=async e=>{e.preventDefault();const selected=file.files[0];if(!selected||!selected.size||selected.size>data.maxBytes){status.textContent="Choose an MP4 file up to 15 MiB.";return}upload.disabled=true;status.textContent="Uploading video…";
+   try{const token=await window.shopify.idToken();const q=new URLSearchParams({title:title.value.trim(),category:category.value});const response=await fetch("/api/admin/inspiration/upload?"+q,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"video/mp4"},body:selected});const r=await response.json();if(!response.ok)throw Error(r.error||"Upload failed.");if(alive())await renderInspirationAdmin(root)}
+   catch(e){status.textContent=e.message;upload.disabled=false}
+  };
+  const importRoot=node("div",null,"inspiration-import"),sourceList=node("div",null,"inspiration-source-list"),sourcePager=node("div",null,"library-pager"),searchForm=node("form",null,"library-search"),search=nativeInput("search","","Search your creations by product"),searchButton=node("button","Search","admin-secondary");searchButton.type="submit";search.maxLength=150;searchForm.append(search,searchButton);
+  let sourceRev=0;
+  async function sources(page=1){
+   const rev=++sourceRev;sourceList.replaceChildren(loading("Loading your videos…"));sourcePager.replaceChildren();
+   try{const r=await api("admin/inspiration/sources?"+new URLSearchParams({page:String(page),q:search.value.trim()}));if(!alive()||rev!==sourceRev)return;sourceList.replaceChildren();
+    for(const s of r.sources){const row=node("div",null,"inspiration-source"),info=node("div");info.append(node("strong",s.concept_title||"Video"),node("small",s.product_title||"Product"));const view=node("a","View");view.href=s.video_url;view.target="_blank";view.rel="noopener noreferrer";const add=button(data.videos.some(x=>x.source_job_id===s.id)?"Already added":"Add to inspiration",async()=>{if(!confirm("Copy this video into the global Inspiration library? It stays disabled until you activate it."))return;add.disabled=true;add.textContent="Importing…";try{await api("admin/inspiration/import",{jobId:s.id,title:String(s.concept_title||s.product_title||"AI video").slice(0,80),category:inspirationCategoryNames[s.purpose]?s.purpose:"advertising"});if(alive())await renderInspirationAdmin(root)}catch(e){if(alive()){add.textContent="Add to inspiration";add.disabled=false;notice(e.message,true)}}},"secondary");add.disabled=data.videos.length>=data.maxVideos||data.videos.some(x=>x.source_job_id===s.id);row.append(info,view,add);sourceList.append(row)}
+    if(!r.sources.length)sourceList.append(node("p","No completed videos found."));libraryPager(sourcePager,r.page,r.hasNext,sources);
+   }catch(e){if(alive()&&rev===sourceRev)sourceList.replaceChildren(node("p",e.message),button("Retry",()=>sources(page),"secondary"))}
+  }
+  searchForm.onsubmit=e=>{e.preventDefault();sources(1)};importRoot.append(node("h3","Select from My Creations"),searchForm,sourceList,sourcePager);
+  const list=node("div",null,"inspiration-admin-list");
+  for(const [i,clip] of data.videos.entries()){
+   const card=node("article",null,"tile inspiration-admin-card"),summary=node("p",(clip.active?"Active in all stores":"Disabled")+" · "+(clip.size/1048576).toFixed(1)+" MiB");
+   if(clip.url){const preview=node("video");preview.src=clip.url;preview.controls=true;preview.muted=true;preview.playsInline=true;preview.preload="none";card.append(preview)}
+   const editTitle=nativeInput("text",clip.title),editCategory=node("select");editTitle.maxLength=80;for(const [v,t] of Object.entries(inspirationCategoryNames)){const o=node("option",t);o.value=v;editCategory.append(o)}editCategory.value=clip.category;
+   const actions=node("div",null,"creator-actions"),error=node("p");
+   async function change(body){for(const b of actions.querySelectorAll("s-button"))b.disabled=true;try{await api("admin/inspiration",{id:clip.id,...body});if(alive())await renderInspirationAdmin(root)}catch(e){error.textContent=e.message;for(const b of actions.querySelectorAll("s-button"))b.disabled=false;up.disabled=i===0;down.disabled=i===data.videos.length-1}}
+   const toggle=button(clip.active?"Disable":"Activate",()=>{if(!clip.active&&!confirm("Publish this video to the Studio banner of every installed store?"))return;change({action:"toggle",active:!clip.active})});
+   const up=button("Move up",()=>change({action:"move",direction:"up"}),"secondary"),down=button("Move down",()=>change({action:"move",direction:"down"}),"secondary");up.disabled=i===0;down.disabled=i===data.videos.length-1;
+   actions.append(toggle,button("Save details",()=>change({action:"edit",title:editTitle.value,category:editCategory.value}),"secondary"),up,down,button("Delete",()=>{if(confirm("Remove this inspiration copy? Your original creation remains unchanged."))change({action:"delete"})},"secondary"));
+   card.append(node("strong","Clip "+(i+1)),summary,field("Title",editTitle),field("Category",editCategory),actions,error);list.append(card);
+  }
+  if(!data.videos.length)list.append(node("p","No inspiration videos yet. Upload or select a video below."));
+  shell.replaceChildren(node("h3","Inspiration Showcase"),node("p","Manage the Studio banner for every store. New clips are disabled until you activate them. Active clips play muted and rotate automatically."),node("p",data.videos.length+" / "+data.maxVideos+" videos · 15 MiB per video"),list,node("h3","Upload a video"),form,importRoot);void sources();
+ }catch(e){if(alive())shell.replaceChildren(node("p",e.message),button("Retry",()=>renderInspirationAdmin(root),"secondary"))}
+}
+void mountInspiration();

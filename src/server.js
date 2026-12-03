@@ -10,6 +10,7 @@ import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,gen
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
+import {installInspiration} from "./inspiration.js";
 import {installImagePublishing} from "./image-publishing.js";
 import {previewClips,creationClips} from "./settings-preview.js";
 import {libraryQuery,productDirectorySql,pageResult,PAGE_SIZE} from "./creation-library.js";
@@ -283,6 +284,7 @@ const previewWorker=installPreviews(app,{db,reserve,shopProfile,walletPlan});
 installAnalytics(app,{db,currentPlan});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
 installAdminSupport(app,{db,reserve,shopProfile,billingTest});
+installInspiration(app,{db,reserve,shopProfile});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
