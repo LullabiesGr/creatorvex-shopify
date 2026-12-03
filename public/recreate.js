@@ -33,8 +33,9 @@ function player(url) {
   v.preload = "metadata";
   return v;
 }
-function action(label, fn, status) {
-  const b = el("button", label, "admin-secondary");
+function action(label, fn, status, polaris = false) {
+  const b = polaris ? el("s-button", label) : el("button", label, "admin-secondary");
+  if (polaris) b.setAttribute("variant", "secondary");
   b.type = "button";
   b.onclick = async () => {
     if (b.disabled) return;
@@ -214,14 +215,18 @@ export function studio(root, p, api, onJob) {
   filter("featured").catch((e) => (status.textContent = e.message));
 }
 export function community(card, job, api) {
-  const box = el("section"),
+  const box = el("section", null, "community-actions"),
     status = el("p");
   card.append(box, status);
   async function render() {
     const url = "recreate/community/" + job.id,
       r = await api(url);
     box.replaceChildren();
-    if (r.rewarded > 0) box.append(el("p", "+" + r.rewarded + " credits earned from this video"));
+    if (r.rewarded > 0) {
+      const badge = el("s-badge", "+" + r.rewarded + (r.rewarded === 1 ? " credit" : " credits") + " earned from this video");
+      badge.setAttribute("tone", "success");
+      box.append(badge);
+    }
     if (["published", "pending", "disabled"].includes(r.status)) {
       box.append(
         el(
@@ -239,6 +244,7 @@ export function community(card, job, api) {
             await render();
           },
           status,
+          true,
         ),
       );
       return;
@@ -276,10 +282,12 @@ export function community(card, job, api) {
               await render();
             },
             status,
+            true,
           ),
         );
       },
       status,
+      true,
     );
     box.append(
       join,

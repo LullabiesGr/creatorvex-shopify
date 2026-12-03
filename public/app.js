@@ -248,6 +248,44 @@ function reuseButton(kind,id,card){
   finally{b.disabled=false}
  },"secondary");return b;
 }
+function placementHelp(action,diagram,title){
+ const group=node("span",null,"placement-action");
+ const trigger=node("button","!","placement-help");
+ const popup=node("div",null,"placement-popover");
+ popup.id="placement-"+crypto.randomUUID();
+ popup.setAttribute("popover","auto");
+ popup.setAttribute("role","tooltip");
+ popup.append(diagram);
+ trigger.type="button";
+ trigger.setAttribute("aria-label",title+" placement preview");
+ trigger.setAttribute("aria-describedby",popup.id);
+ group.append(action,trigger,popup);
+
+ let pinned=false, timer;
+ function open(){
+  clearTimeout(timer);
+  if(!popup.matches(":popover-open"))popup.showPopover();
+  const anchor=trigger.getBoundingClientRect();
+  const panel=popup.getBoundingClientRect();
+  const left=Math.max(8,Math.min(innerWidth-panel.width-8,anchor.left+anchor.width/2-panel.width/2));
+  const top=anchor.bottom+panel.height+8<=innerHeight?anchor.bottom+4:Math.max(8,anchor.top-panel.height-4);
+  popup.style.left=left+"px";
+  popup.style.top=top+"px";
+ }
+ function scheduleClose(){
+  clearTimeout(timer);
+  timer=setTimeout(()=>{if(!pinned&&!trigger.matches(":focus-visible")&&!popup.matches(":hover"))popup.hidePopover()},140);
+ }
+ trigger.onpointerenter=e=>{if(e.pointerType!=="touch")open()};
+ trigger.onpointerleave=scheduleClose;
+ trigger.onfocus=()=>{if(trigger.matches(":focus-visible"))open()};
+ trigger.onblur=scheduleClose;
+ trigger.onclick=()=>{if(pinned&&popup.matches(":popover-open")){pinned=false;popup.hidePopover()}else{open();pinned=true}};
+ popup.onpointerenter=()=>clearTimeout(timer);
+ popup.onpointerleave=scheduleClose;
+ popup.addEventListener("toggle",e=>{if(e.newState==="closed")pinned=false});
+ return group;
+}
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
@@ -261,8 +299,7 @@ function videoCard(job){
  const gallery=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,gallery,info));
  gallery.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);
  const showcase=button("Add to Showcase",()=>openShowcase(job,card),"secondary");
- if(job.model_id!=="recreate")actions.append(reuseButton("video",job.id,card));actions.append(gallery,showcase);card.append(info,actions);
- const preview=node("div",null,"publish-placement-grid");
+ if(job.model_id!=="recreate")actions.append(reuseButton("video",job.id,card));card.append(info,actions);
  for(const mode of ["gallery","showcase"]){
   const tile=node("div",null,"publish-placement-tile");const label=node("strong",mode==="gallery"?"Product gallery":"Video Showcase");
   const mock=node("div",null,"publish-placement-page"),media=node("div",null,"publish-placement-media"),details=node("div",null,"publish-placement-details");
@@ -273,8 +310,9 @@ function videoCard(job){
   if(mode==="gallery"){strip.append(node("div","Image","publish-placement-photo"),node("div","Image","publish-placement-photo"),node("div","▶","publish-placement-video"));media.append(strip)}
   else{strip.append(node("div","Image","publish-placement-photo"),node("div","Image","publish-placement-photo"));media.append(strip);const showcase=node("div",null,"publish-placement-showcase");showcase.append(node("small","Showcase"),node("div","▶ Video","publish-placement-video"));media.append(showcase)}
   details.append(node("small","Product info"),node("div",null,"publish-placement-line"),node("div",null,"publish-placement-line short"),node("div","Buy buttons","publish-placement-buy"));
-  mock.append(media,details);tile.append(label,mock,node("small",mode==="gallery"?"Video inside the native product media gallery.":"Separate showcase in the product media area (theme-dependent)."));preview.append(tile);
- }card.append(preview);
+  mock.append(media,details);tile.append(label,mock,node("small",mode==="gallery"?"Video inside the native product media gallery.":"Separate showcase in the product media area (theme-dependent)."));
+  actions.append(placementHelp(mode==="gallery"?gallery:showcase,tile,label.textContent));
+ }
  }
  return card
 }
