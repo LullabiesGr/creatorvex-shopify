@@ -221,16 +221,18 @@ function videoCard(job){
  gallery.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);
  const showcase=button("Add to Showcase",()=>openShowcase(job,card),"secondary");
  actions.append(gallery,showcase);card.append(info,actions);
- const preview=node("div");preview.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px";
+ const preview=node("div",null,"publish-placement-grid");
  for(const mode of ["gallery","showcase"]){
- const tile=node("div");tile.style.cssText="border:1px solid #ddd;border-radius:8px;padding:8px;font-size:11px";
- const label=node("strong",mode==="gallery"?"Product gallery":"Video Showcase");
- const mock=node("div");mock.style.cssText="display:grid;gap:4px;margin:6px 0";
- const image=node("div","Product image");image.style.cssText="background:#eee;padding:12px 4px;text-align:center;border-radius:4px";
- const video=node("div","Video");video.style.cssText="background:#dcece3;border:1px solid #008060;padding:6px;text-align:center;border-radius:4px";
- const buy=node("div","Buy buttons");buy.style.cssText="background:#333;color:white;padding:5px;text-align:center;border-radius:4px";
- mock.append(image,video,buy);
- tile.append(label,mock,node("small",mode==="gallery"?"In product media gallery":"In the product media area"));preview.append(tile);
+  const tile=node("div",null,"publish-placement-tile");const label=node("strong",mode==="gallery"?"Product gallery":"Video Showcase");
+  const mock=node("div",null,"publish-placement-page"),media=node("div",null,"publish-placement-media"),details=node("div",null,"publish-placement-details");
+  media.append(node("small","Product media"));
+  const image=node("div",mode==="gallery"?"Video":"Product image",mode==="gallery"?"publish-placement-video publish-placement-main":"publish-placement-photo publish-placement-main");
+  media.append(image);
+  const strip=node("div",null,"publish-placement-strip");
+  if(mode==="gallery"){strip.append(node("div","Image","publish-placement-photo"),node("div","Image","publish-placement-photo"),node("div","▶","publish-placement-video"));media.append(strip)}
+  else{strip.append(node("div","Image","publish-placement-photo"),node("div","Image","publish-placement-photo"));media.append(strip);const showcase=node("div",null,"publish-placement-showcase");showcase.append(node("small","Showcase"),node("div","▶ Video","publish-placement-video"));media.append(showcase)}
+  details.append(node("small","Product info"),node("div",null,"publish-placement-line"),node("div",null,"publish-placement-line short"),node("div","Buy buttons","publish-placement-buy"));
+  mock.append(media,details);tile.append(label,mock,node("small",mode==="gallery"?"Video inside the native product media gallery.":"Separate showcase in the product media area (theme-dependent)."));preview.append(tile);
  }card.append(preview);
  }
  return card
@@ -299,19 +301,59 @@ async function poll(id,current){
   await new Promise(r=>setTimeout(r,5000));
  }
 }
+function libraryPager(root,page,hasNext,onPage){
+ const previous=button("Previous",()=>onPage(page-1),"secondary"),next=button("Next",()=>onPage(page+1),"secondary");previous.disabled=page<=1;next.disabled=!hasNext;root.replaceChildren(previous,node("span","Page "+page),next);
+}
 async function history(){
- const current=++epoch;loadSavedPreviews(current);clearTimeout(historyTimer);notice();$("studio").hidden=true;$("history").hidden=false;$("jobs").replaceChildren(loading("Loading creations…"));
- async function refresh(){
-  try{const r=await api("jobs");if(current!==epoch)return;
-   const pending=r.jobs.filter(j=>active.has(j.status));
-   const updated=await Promise.allSettled(pending.slice(0,3).map(j=>api("jobs/"+j.id)));
-   if(current!==epoch)return;
-   const map=new Map(updated.filter(x=>x.status==="fulfilled").map(x=>[x.value.id,x.value]));
-   $("jobs").replaceChildren(...r.jobs.map(j=>videoCard({...j,...map.get(j.id)})));
-   if(!r.jobs.length)$("jobs").append(node("p","No creations yet."));
-   if(pending.length)historyTimer=setTimeout(refresh,10000);
-  }catch(e){if(current===epoch)notice(e.message,true)}
- }await refresh()
+ const current=++epoch;clearTimeout(historyTimer);notice();$("studio").hidden=true;$("history").hidden=false;
+ let product=null,tab="videos",directoryPage=1,query="",revision=0;
+ const directory=$("creationDirectory"),detail=$("creationDetail"),productsRoot=$("creationProducts");
+ const alive=rev=>current===epoch&&rev===revision;
+ async function list(page=1){
+  const rev=++revision;clearTimeout(historyTimer);product=null;directory.hidden=false;detail.hidden=true;$("jobs").replaceChildren();$("savedPreviews").replaceChildren();directoryPage=page;
+  productsRoot.replaceChildren(loading("Loading products…"));$("creationProductPager").replaceChildren();
+  try{const r=await api("creation-products?"+new URLSearchParams({page:String(page),q:query}));if(!alive(rev))return;productsRoot.replaceChildren();
+   for(const p of r.products){const card=node("button",null,"library-product");card.type="button";const art=node("div",null,"library-product-photo");if(p.image){const img=node("img");img.src=p.image;img.alt="";img.loading="lazy";img.onerror=()=>img.remove();art.append(img)}else art.append(node("span","Product"));const meta=node("div");meta.append(node("strong",p.title||"Product"),node("small",p.videos+" video"+(p.videos===1?"":"s")+" · "+p.images+" image"+(p.images===1?"":"s")));card.append(art,meta,node("span","›","library-arrow"));card.onclick=()=>select(p);productsRoot.append(card)}
+   if(!r.products.length)productsRoot.append(node("p",query?"No products match your search.":"No creations yet. Create a video or scene preview in Studio."));
+   libraryPager($("creationProductPager"),r.page,r.hasNext,list);
+  }catch(e){if(alive(rev))productsRoot.replaceChildren(node("p",e.message),button("Retry",()=>list(page),"secondary"))}
+ }
+ function select(p){
+  product=p;directory.hidden=true;detail.hidden=false;
+  const title=node("div");title.append(node("h3",p.title||"Product"),node("small",p.videos+" videos · "+p.images+" saved images"));
+  $("creationSelected").replaceChildren(button("All products",()=>list(directoryPage),"secondary"),title);
+  showTab(p.videos?"videos":"images");
+ }
+ function showTab(value){
+  if(!product)return;tab=value;$("creationVideosTab").setAttribute("aria-pressed",String(tab==="videos"));$("creationImagesTab").setAttribute("aria-pressed",String(tab==="images"));
+  $("creationVideos").hidden=tab!=="videos";$("creationImages").hidden=tab!=="images";loadPage(1)
+ }
+ async function loadPage(page){
+  const rev=++revision,p=product,kind=tab;clearTimeout(historyTimer);
+  const root=$(kind==="videos"?"jobs":"savedPreviews"),pager=$(kind==="videos"?"videoPager":"imagePager");$("jobs").replaceChildren();$("savedPreviews").replaceChildren();root.replaceChildren(loading("Loading creations…"));pager.replaceChildren();
+  try{
+   const r=await api((kind==="videos"?"jobs":"saved-previews")+"?"+new URLSearchParams({page:String(page),productId:p.product_id}));if(!alive(rev))return;
+   const rows=kind==="videos"?r.jobs:r.previews;
+   if(kind==="images"){renderSavedPreviewCards(root,rows);if(!rows.length)root.append(node("p","No saved images for this product."))}
+   else{
+    const cards=new Map(),pending=new Map();root.replaceChildren();for(const j of rows){const card=videoCard(j);cards.set(j.id,card);root.append(card);if(active.has(j.status))pending.set(j.id,j)}
+    if(!rows.length)root.append(node("p","No videos for this product."));
+    async function pollVisible(){
+     if(!alive(rev)||!pending.size)return;
+     // Poll only visible-page unfinished jobs, at most three per tick.
+     const batch=[...pending.values()].slice(0,3);for(const j of batch){pending.delete(j.id);pending.set(j.id,j)}
+     const results=await Promise.allSettled(batch.map(j=>api("jobs/"+j.id)));if(!alive(rev))return;
+     for(let i=0;i<results.length;i++){const result=results[i];if(result.status!=="fulfilled")continue;const j=batch[i],updated={...j,...result.value};if(updated.status!==j.status||updated.video_url!==j.video_url||updated.error!==j.error){const replacement=videoCard(updated);cards.get(j.id)?.replaceWith(replacement);cards.set(j.id,replacement)}if(active.has(updated.status))pending.set(j.id,updated);else pending.delete(j.id)}
+     if(pending.size)historyTimer=setTimeout(pollVisible,10000);
+    }
+    if(pending.size)void pollVisible()
+   }
+   libraryPager(pager,r.page,r.hasNext,loadPage);
+  }catch(e){if(alive(rev))root.replaceChildren(node("p",e.message),button("Retry",()=>loadPage(page),"secondary"))}
+ }
+ $("creationSearchForm").onsubmit=e=>{e.preventDefault();query=$("creationSearch").value.trim();list(1)};$("creationSearch").value="";
+ $("creationVideosTab").onclick=()=>showTab("videos");$("creationImagesTab").onclick=()=>showTab("images");
+ await list()
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;$("creatorsPage").hidden=true;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
@@ -646,14 +688,9 @@ async function openAnalytics(){
  period.addEventListener("change",refresh);refresh();
 }
 
-async function loadSavedPreviews(current){
- const root=$("savedPreviews"),more=$("morePreviews");let offset=0,busy=false;
- root.replaceChildren(loading("Loading saved previews…"));more.hidden=true;
- async function load(){
-  if(busy||current!==epoch)return;busy=true;more.disabled=true;
-  try{const r=await api("saved-previews?offset="+offset);if(current!==epoch)return;
-   if(offset===0)root.replaceChildren();
-   for(const p of r.previews){
+function renderSavedPreviewCards(root,rows){
+ root.replaceChildren();
+   for(const p of rows{
     const card=node("article",null,"tile saved-preview-card"),img=node("img");img.src=p.reference_url;img.alt=p.product_title||"Saved preview";img.loading="lazy";
     card.append(img,node("h3",p.product_title||"Scene preview"),node("p",p.concept_title||"Saved AI image"),node("small",new Date(p.created_at).toLocaleString()));
     if(p.direction)card.append(node("small",p.direction));
@@ -689,12 +726,6 @@ async function loadSavedPreviews(current){
     async function toggleShowcase(){if(working)return;showcasePanel.hidden=!showcasePanel.hidden;if(!showcasePanel.hidden)await loadShowcase()}
     const publishing=node("div",null,"creator-actions");publishing.append(gallery,showcase);card.append(status,publishing,showcasePanel);root.append(card)
    }
-   if(!root.children.length)root.append(node("p","No saved previews yet."));
-   more.hidden=r.nextOffset===null;if(r.nextOffset!==null)offset=r.nextOffset;
-  }catch(e){if(current===epoch){if(offset===0)root.replaceChildren(node("p",e.message));more.hidden=false;more.textContent="Retry previews"}}
-  finally{busy=false;more.disabled=false}
- }
- more.textContent="Load more previews";more.onclick=load;await load();
 }
 
 async function checkOwnerNav(){

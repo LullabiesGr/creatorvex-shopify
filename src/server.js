@@ -11,6 +11,7 @@ import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./sho
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
 import {installImagePublishing} from "./image-publishing.js";
 import {previewClips,creationClips} from "./settings-preview.js";
+import {libraryQuery,productDirectorySql,pageResult,PAGE_SIZE} from "./creation-library.js";
 import express from "express";
 import {installQuality} from "./quality.js";
 import {validateShopifyToken} from "./auth.js";
@@ -307,8 +308,15 @@ app.post("/api/concepts",async(req,res)=>{
 });
 installQuality(app,db);
 const publicJob="id,status,video_url,error,created_at,updated_at,concept_index,model_id,duration,aspect_ratio,resolution,publish_status,publish_error";
+app.get("/api/creation-products",async(req,res)=>{
+ const {page,offset,search}=libraryQuery(req.query);
+ const {rows}=await db.query(productDirectorySql,[req.shop,search,PAGE_SIZE+1,offset]);
+ const result=pageResult(rows,page);res.json({products:result.items,page:result.page,hasNext:result.hasNext});
+});
 app.get("/api/jobs",async(req,res)=>{
-  const {rows}=await db.query("select j.id,j.status,j.video_url,j.error,j.created_at,j.updated_at,j.concept_index,j.model_id,j.duration,j.aspect_ratio,j.resolution,j.publish_status,j.publish_error,c.product->>'title' as product_title,c.concepts->j.concept_index->>'title' as concept_title from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.shop=$1 order by j.created_at desc limit 50",[req.shop]);res.json({jobs:rows})
+ const {page,offset,productId}=libraryQuery(req.query);
+ const {rows}=await db.query("select j.id,j.status,j.video_url,j.error,j.created_at,j.updated_at,j.concept_index,j.model_id,j.duration,j.aspect_ratio,j.resolution,j.publish_status,j.publish_error,c.product->>'title' as product_title,c.concepts->j.concept_index->>'title' as concept_title from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id and c.shop=j.shop where j.shop=$1 and ($2::text is null or c.product->>'id'=$2) order by j.created_at desc,j.id desc limit $3 offset $4",[req.shop,productId,PAGE_SIZE+1,offset]);
+ const result=pageResult(rows,page);res.json({jobs:result.items,page:result.page,hasNext:result.hasNext});
 });
 app.post("/api/jobs",async(req,res)=>{
   const {conceptSetId,conceptIndex,idempotencyKey}=req.body||{};

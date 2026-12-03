@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual} from "node:crypto";
 import {ensureAccount,debitCredits,refundBeforeSubmission} from "./credits.js";
 import {assertCreatorCurrent,imageType} from "./creators.js";
 import {jsonRequest} from "./providers.js";
+import {libraryQuery,PAGE_SIZE} from "./creation-library.js";
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export const PREVIEW_COST=1;
@@ -69,9 +70,9 @@ export function installPreviews(app,{db,reserve,shopProfile}){
   const {rows}=await db.query("select "+columns+",encode(sha256(image_bytes),'hex') as digest from creatorvex.scene_previews where shop=$1 and concept_set_id=$2 order by created_at desc limit 100",[req.shop,id]);res.json({previews:rows.map(({digest,...row})=>({...row,reference_url:row.status==="completed"&&digest?previewLink(row.id,digest):null}))});
  });
  app.get("/api/saved-previews",async(req,res)=>{
-  const offset=Number(req.query.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw fail(400,"Invalid page.");
-  const {rows}=await db.query("select p.id,p.direction,p.created_at,p.concept_index,p.gallery_published,p.image_publish_status,p.image_publish_error,encode(sha256(p.image_bytes),'hex') as digest,c.product->>'title' as product_title,c.concepts->p.concept_index->>'title' as concept_title from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.shop=$1 and p.status='completed' and p.image_bytes is not null order by p.created_at desc,p.id desc limit 25 offset $2",[req.shop,offset]);
-  res.json({previews:rows.slice(0,24).map(({digest,...row})=>({...row,reference_url:previewLink(row.id,digest)})),nextOffset:rows.length>24?offset+24:null});
+  const {page,offset,productId}=libraryQuery(req.query);
+  const {rows}=await db.query("select p.id,p.direction,p.created_at,p.concept_index,p.gallery_published,p.image_publish_status,p.image_publish_error,encode(sha256(p.image_bytes),'hex') as digest,c.product->>'title' as product_title,c.concepts->p.concept_index->>'title' as concept_title from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.shop=$1 and p.status='completed' and p.image_bytes is not null and ($2::text is null or c.product->>'id'=$2) order by p.created_at desc,p.id desc limit $3 offset $4",[req.shop,productId,PAGE_SIZE+1,offset]);
+  res.json({previews:rows.slice(0,PAGE_SIZE).map(({digest,...row})=>({...row,reference_url:previewLink(row.id,digest)})),page,hasNext:rows.length>PAGE_SIZE});
  });
  app.get("/api/previews/:id",async(req,res)=>{
   if(!uuid.test(req.params.id))throw fail(400,"Invalid preview.");
