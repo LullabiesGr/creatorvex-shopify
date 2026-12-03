@@ -17,7 +17,7 @@ create table if not exists creatorvex.billing_checkouts (
  status text not null default 'creating' check(status in ('creating','pending','active','credited','declined','expired','canceled','unknown')),
  created_at timestamptz not null default now(),
  updated_at timestamptz not null default now(),
- check ((kind='pro' and credits=0 and amount_cents=699) or (kind='credits' and credits between 10 and 1000 and amount_cents=credits*20))
+ check ((kind='pro' and credits=0 and amount_cents in (699,1499)) or (kind='credits' and credits between 10 and 1000 and amount_cents=credits*20))
 );
 create index if not exists cv_billing_checkouts_shop on creatorvex.billing_checkouts(shop,created_at desc);
 alter table creatorvex.billing_sessions enable row level security;

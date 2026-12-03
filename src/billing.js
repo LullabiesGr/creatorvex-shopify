@@ -1,6 +1,7 @@
 import {createHmac,timingSafeEqual,createHash,createCipheriv,createDecipheriv,randomBytes} from "node:crypto";
 export const PRO_PLAN="CreatorVex Pro",PRO_PRICE_CENTS=1499,TRIAL_DAYS=7,CREDIT_VALUE_CENTS=20;
-export const billingTest=()=>process.env.BILLING_LIVE!=="true";
+// Production charges only. Shopify still controls merchant approval and development-store eligibility.
+export const billingTest=()=>false;
 export const free=(available=true)=>({plan:"free",pro:false,available,trialEndsAt:null});
 export const subscriptionQuery="query { currentAppInstallation { activeSubscriptions { id name status test createdAt trialDays currentPeriodEnd lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } } } } } } }";
 export function activePro(data,{allowTest=false}={}){

@@ -22,3 +22,5 @@ services:
         sync: false
       - key: GLOBAL_DAILY_CONCEPT_LIMIT
         value: "200"
+      - key: BILLING_LIVE
+        value: "true"

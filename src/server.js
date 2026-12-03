@@ -8,6 +8,7 @@ import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
 import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
+import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
 import {installImagePublishing} from "./image-publishing.js";
 import {previewClips,creationClips} from "./settings-preview.js";
 import express from "express";
@@ -58,7 +59,7 @@ app.get("/auth/login",(req,res)=>{
   if(!store)return res.redirect(303,"/?error=invalid-shop#connect");
   res.redirect(303,installDestination(store,process.env.SHOPIFY_API_KEY.trim()));
 });
-app.get(["/","/studio","/creators","/creations","/settings","/billing","/analytics"],async(req,res)=>{
+app.get(["/","/studio","/creators","/creations","/settings","/billing","/analytics","/admin","/support"],async(req,res)=>{
   const key=process.env.SHOPIFY_API_KEY.trim();
   if(!/^[a-zA-Z0-9_-]+$/.test(key))return res.sendStatus(500);
   const shop=typeof req.query.shop==="string"&&shopPattern.test(req.query.shop)?req.query.shop:null;
@@ -183,7 +184,7 @@ async function requirePro(req){
 }
 const purchaseQuery="query($id:ID!){node(id:$id){... on AppPurchaseOneTime{id name status test price{amount currencyCode}} ... on AppSubscription{id name status test}}}";
 async function reconcile(req){
- const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and status in ('pending','active') and charge_id is not null order by created_at limit 50",[req.shop]);
+ const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','active') and charge_id is not null order by created_at limit 50",[req.shop,billingTest()]);
  for(const row of rows){
   let charge;try{charge=(await admin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
   if(!charge)continue;
@@ -219,7 +220,7 @@ app.get("/api/billing",async(req,res)=>{
 });
 app.post("/api/billing/start",async(req,res)=>{
  const kind=req.body?.kind;if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");
- const credits=kind==="credits"?req.body.quantity:0,amount=kind==="credits"?checkoutPrice(credits):PRO_PRICE_CENTS;
+ const credits=kind==="credits"?req.body.quantity:0,code=normalizePromo(req.body.promoCode);baseQuote(kind,credits);
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
  const test=billingTest();
  if(test){const {shop}=await admin(req,"query { shop { plan { partnerDevelopment } } }",{});if(shop?.plan?.partnerDevelopment!==true)throw fail(503,"Billing is in development test mode. Real charges are disabled.")}
@@ -228,16 +229,18 @@ app.post("/api/billing/start",async(req,res)=>{
  const checkout=await billingLock(req.shop,async c=>{
   const {rows:[pending]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind=$2 and test=$3 and status in ('creating','pending','unknown') order by created_at desc limit 1",[req.shop,kind,test]);
   if(pending){
-   if(pending.status==="pending"&&pending.confirmation_ciphertext&&pending.amount_cents===amount)return {confirmationUrl:checkoutUrl(decrypt(pending.confirmation_ciphertext,req.shop,billingSecret()))};
+   if(pending.status==="pending"&&pending.confirmation_ciphertext&&pending.promo_code===code&&pending.credits===credits&&(req.body.expectedAmountCents===undefined||pending.amount_cents===req.body.expectedAmountCents))return {confirmationUrl:checkoutUrl(decrypt(pending.confirmation_ciphertext,req.shop,billingSecret()))};
    throw fail(409,"An earlier checkout is unresolved. Finish or decline it in Shopify and refresh; contact support if it cannot be found.");
   }
-  const {rows:[row]}=await c.query("insert into creatorvex.billing_checkouts(shop,kind,credits,amount_cents,test) values($1,$2,$3,$4,$5) returning *",[req.shop,kind,credits,amount,test]);
+  const quote=await quotePromo(c,req.shop,kind,credits,code,{lock:true,test}),amount=quote.amountCents;
+  if(req.body.expectedAmountCents!==undefined&&req.body.expectedAmountCents!==amount||code&&req.body.expectedAmountCents!==amount)throw fail(409,"Price changed. Apply the discount again before checkout.");
+  const {rows:[row]}=await c.query("insert into creatorvex.billing_checkouts(shop,kind,credits,amount_cents,test,promo_code,discount_cents,promo_cycles) values($1,$2,$3,$4,$5,$6,$7,$8) returning *",[req.shop,kind,credits,amount,test,code,quote.discountCents,quote.cycles]);
   // Commit the local intent even if Shopify's response is ambiguous. Never blindly retry a mutation.
   let result;
   try{
    if(kind==="pro"){
     const {rows:[prior]}=await c.query("select exists(select 1 from creatorvex.billing_checkouts where shop=$1 and kind='pro' and test=$2 and status in ('active','canceled')) as used",[req.shop,test]);
-    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:prior.used?0:TRIAL_DAYS,items:[{plan:{appRecurringPricingDetails:{interval:"EVERY_30_DAYS",price:{amount:(PRO_PRICE_CENTS/100).toFixed(2),currencyCode:"USD"}}}}]});
+    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:prior.used?0:TRIAL_DAYS,items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
     result=data.appSubscriptionCreate;
    }else{
     const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
@@ -274,6 +277,7 @@ installCreators(app,{db,reserve,shopProfile,currentPlan});
 const previewWorker=installPreviews(app,{db,reserve,shopProfile});
 installAnalytics(app,{db,currentPlan});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
+installAdminSupport(app,{db,reserve,shopProfile,billingTest});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
