@@ -5,6 +5,7 @@ import {referencePlan,referenceInstructions,confirmPlan} from "../public/referen
 import {installAnalytics} from "./analytics.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
+import {sendVideoDownload} from "./video-download.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
@@ -442,6 +443,14 @@ app.get("/api/jobs/:id",async(req,res)=>{
   delete job.provider_id;res.json(job)
 });
 // Merchant-triggered only. Source and product are read from the authenticated shop's job.
+app.get("/api/jobs/:id/download",async(req,res)=>{
+ if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
+ const {rows:[job]}=await db.query("select id,video_url from creatorvex.jobs where id=$1 and shop=$2 and status='completed' and video_url is not null",[req.params.id,req.shop]);
+ if(!job)throw fail(404,"Completed video not found.");
+ const plan=await walletPlan(req);
+ if(plan.available===false)throw fail(503,"Shopify billing verification unavailable. Try again later.");
+ await sendVideoDownload(job,res,plan.pro===true);
+});
 async function showcaseJob(req){
   if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
   const {rows:[job]}=await db.query("select j.shopify_file_id,c.product->>'id' as product_id from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.id=$1 and j.shop=$2 and j.status='completed'",[req.params.id,req.shop]);

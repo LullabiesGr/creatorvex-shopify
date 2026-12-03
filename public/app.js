@@ -302,9 +302,21 @@ function placementHelp(action,diagram,title){
  popup.addEventListener("toggle",e=>{if(e.newState==="closed")pinned=false});
  return group;
 }
+async function downloadVideo(job,b,status){
+ if(b.disabled)return;
+ b.disabled=true;b.textContent="Preparing download…";status.textContent="Preparing your MP4. Free downloads include a CreatorVex watermark.";
+ try{
+  for(let i=0;i<30&&!window.shopify?.idToken;i++)await new Promise(r=>setTimeout(r,200));
+  if(!window.shopify?.idToken)throw Error("Shopify App Bridge could not initialize. Reopen the app from Shopify Admin.");
+  const r=await fetch("/api/jobs/"+encodeURIComponent(job.id)+"/download",{headers:{Authorization:"Bearer "+await window.shopify.idToken()}});
+  if(!r.ok){const data=await r.json().catch(()=>({}));throw Error(data.error||"Video download failed. Try again.");}
+  const blob=await r.blob();if(!blob.size)throw Error("Video download is empty.");
+  const url=URL.createObjectURL(blob),a=node("a");a.href=url;a.download="creatorvex-"+job.id+".mp4";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);status.textContent="Download ready.";
+ }catch(e){status.textContent=e.message;}finally{b.disabled=false;b.textContent="Download video";}
+}
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
- if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);const a=node("a","Open / download video");a.href=job.video_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
+ if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);if(job.status==="completed"){const status=node("p");status.setAttribute("role","status");const download=button("Download video",()=>downloadVideo(job,download,status),"secondary");card.append(download,status)}}
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
  if(job.status==="completed"&&job.video_url){
