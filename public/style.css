@@ -97,3 +97,17 @@ button.model-option:hover{border-color:#9b88e1;background:#faf9ff}button.model-o
 .billing-content input[type=range]{width:100%;max-width:560px;accent-color:#303030}.billing-range{display:flex;justify-content:space-between;max-width:560px}
 .library-plan-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media(max-width:680px){.billing-columns{grid-template-columns:1fr}}
+
+#conceptSection:has(.rc-studio)>.heading{display:none}
+.rc-studio{grid-column:1/-1;min-width:0;display:grid;gap:16px}
+.rc-header,.rc-toolbar,.rc-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rc-header{justify-content:space-between}.rc-product,.rc-card,.rc-details{display:grid;gap:10px;min-width:0}
+.rc-studio .library-plan-note{display:block}
+.rc-library{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:12px;align-items:start}
+.rc-library:has(s-drop-zone){grid-template-columns:minmax(0,600px)}
+.rc-studio video{display:block;width:100%;height:clamp(210px,28vw,290px);object-fit:contain;background:#151515;border-radius:8px}
+.rc-card s-button,.rc-details>s-button{justify-self:start}
+.rc-config-layout{display:grid;grid-template-columns:minmax(160px,250px) minmax(0,1fr);gap:20px;align-items:start}
+.rc-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px}
+.rc-details{align-content:start}.rc-settings:empty,.rc-studio>p:empty{display:none}
+@media(max-width:640px){.rc-config-layout{grid-template-columns:1fr}.rc-library{grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr))}}

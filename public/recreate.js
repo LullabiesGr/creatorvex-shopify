@@ -69,30 +69,40 @@ async function upload(path, file, meta) {
   if (!r.ok) throw Error(data.error || "Upload failed.");
   return data;
 }
-export function studio(root, p, api, onJob, openPlans) {
-  const shell = el("section", null, "recreate-panel"),
-    tabs = el("div", null, "admin-tabs"),
-    list = el("div", null, "recreate-grid"),
-    config = el("div"),
+export function studio(root, p, api, onJob, openPlans, changeProduct) {
+  const shell = el("section", null, "rc-studio"),
+    tabs = el("div", null, "rc-toolbar"),
+    list = el("div", null, "rc-library"),
+    config = el("div", null, "rc-settings"),
     status = el("p");
   status.setAttribute("role", "status");
   root.replaceChildren(shell);
-  shell.append(el("h2", "Recreate"), tabs, list, config, status);
+  const heading = el("div", null, "rc-header");
+  const product = el("div", null, "rc-product");
+  product.append(el("s-heading", "Recreate"), el("s-text", p.title));
+  heading.append(product, action("Change product", changeProduct, status, true));
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Reference video filters");
+  shell.append(heading, tabs, list, config, status);
   const access = api("recreate/access").catch(() => ({pro:false,available:false}));
   let revision = 0;
   function choose(v) {
-    const duration = input("number", "10");
-    duration.min = 4;
-    duration.max = 30;
-    duration.step = 1;
-    const resolution = select(["480p", "720p", "1080p"].map((x) => [x, x]));
-    resolution.value = "720p";
-    const ratio = select(
-      ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"].map((x) => [x, x]),
-    );
-    const cost = el("strong"),
-      photos = el("div", null, "recreate-photos"),
-      controls = el("div", null, "admin-tabs");
+    function setting(label, values, initial) {
+      const field = el("s-select");
+      field.setAttribute("label", label);
+      for (const value of values) {
+        const option = el("s-option", value);
+        option.setAttribute("value", value);
+        if (value === initial) option.setAttribute("selected", "");
+        field.append(option);
+      }
+      field.value = initial;
+      return field;
+    }
+    const duration = setting("Duration (seconds)", Array.from({length:27}, (_,i)=>String(i+4)), "10");
+    const resolution = setting("Resolution", ["480p","720p","1080p"], "720p");
+    const ratio = setting("Aspect ratio", ["9:16","16:9","1:1","4:3","3:4","21:9"], "9:16");
+    const cost = el("s-badge"), photos = el("div",null,"recreate-photos"), controls = el("div",null,"rc-fields");
     for (const src of p.images) {
       const i = el("img");
       i.src = src;
@@ -108,7 +118,7 @@ export function studio(root, p, api, onJob, openPlans) {
     const generate = action(
       "Generate Video",
       async () => {
-        if (!duration.reportValidity() || !duration.value)
+        if (!Number.isInteger(Number(duration.value)) || Number(duration.value)<4 || Number(duration.value)>30)
           throw Error("Choose 4–30 whole seconds.");
         const request = {
           productId: p.id,
@@ -133,31 +143,23 @@ export function studio(root, p, api, onJob, openPlans) {
           progress.remove();
         }
       },
-      status,
+      status, true,
     );
+    generate.setAttribute("variant", "primary");
     const update = () => {
       key = crypto.randomUUID();
-      cost.textContent =
-        duration.validity.valid && duration.value
-          ? amount() + " credits"
-          : "Choose 4–30 seconds";
+      cost.textContent = amount() + " credits";
     };
-    duration.oninput = resolution.onchange = ratio.onchange = update;
+    duration.onchange = resolution.onchange = ratio.onchange = update;
     update();
-    controls.append(
-      field("Duration (seconds)", duration),
-      field("Resolution", resolution),
-      field("Aspect ratio", ratio),
-    );
-    config.replaceChildren(
-      el("h3", v.title || "Your reference"),
-      player(v.url),
-      controls,
-      el("h3", "Product reference photos"),
-      photos,
-      cost,
-      generate,
-    );
+    controls.append(duration, resolution, ratio);
+    const section = el("s-section");
+    section.setAttribute("heading", v.title || "Your reference");
+    const layout = el("div",null,"rc-config-layout"), details = el("div",null,"rc-details"), footer = el("div",null,"rc-toolbar");
+    footer.append(cost,generate);
+    details.append(controls,el("s-heading","Product reference photos"),photos,footer);
+    layout.append(player(v.url),details);
+    section.append(layout);config.replaceChildren(section);
     config.scrollIntoView({ block: "nearest" });
   }
   async function filter(f) {
@@ -166,25 +168,27 @@ export function studio(root, p, api, onJob, openPlans) {
     config.replaceChildren();
     list.replaceChildren();
     status.textContent = "";
-    for (const b of tabs.children)
-      b.setAttribute("aria-pressed", String(b.dataset.filter === f));
+    for (const b of tabs.children) {
+      const selected = b.dataset.filter === f;
+      b.setAttribute("aria-pressed", String(selected));
+      b.setAttribute("variant", selected ? "primary" : "secondary");
+    }
     if (f === "upload") {
-      const file = input("file"),
-        rights = input("checkbox");
-      list.append(
-        field("Reference MP4 · up to 15 MiB and 60 seconds", file),
-        field("I have the rights to use this video as a reference.", rights),
-        action(
-          "Use uploaded video",
-          async () => {
-            if (!rights.checked)
-              throw Error("Confirm your rights to this video.");
-            const v = await upload("recreate/upload?rights=yes", file.files[0]);
-            if (revision === rev) choose(v);
-          },
-          status,
-        ),
-      );
+      const section = el("s-section");
+      section.setAttribute("heading","Upload your reference");
+      const form = el("div",null,"rc-details"), file = el("s-drop-zone"), rights = el("s-checkbox"), name = el("s-text");
+      file.setAttribute("accept","video/mp4,.mp4");
+      file.setAttribute("label","Choose or drop an MP4 · up to 15 MiB and 60 seconds");
+      file.onchange = () => { name.textContent = file.files?.[0]?.name || ""; };
+      file.addEventListener("droprejected",()=>{status.textContent="Choose an MP4 video.";});
+      rights.setAttribute("label","I have the rights to use this video as a reference.");
+      const use = action("Use uploaded video",async()=>{
+        if (!rights.checked) throw Error("Confirm your rights to this video.");
+        const v=await upload("recreate/upload?rights=yes",file.files?.[0]);
+        if (rev===revision) choose(v);
+      },status,true);
+      use.setAttribute("variant","primary");
+      form.append(file,name,rights,use);section.append(form);list.append(section);
       return;
     }
     const rows = await api("recreate/library?filter=" + f);
@@ -194,25 +198,27 @@ export function studio(root, p, api, onJob, openPlans) {
       const use = action("Recreate with my product", () => choose(v), status, true);
       use.disabled = true;
       buttons.push(use);
-      const card = el("article", null, "tile");
-      card.append(
+      const card = el("s-section"), body = el("div", null, "rc-card"), meta = el("div",null,"rc-meta");
+      meta.append(el("s-badge",v.category),el("s-text",Number(v.seconds).toFixed(1)+"s"));
+      body.append(
         player(v.url),
-        el("h3", v.title),
-        el("small", Number(v.seconds).toFixed(1) + "s · " + v.category),
-        el("p", "Recreated by " + v.stores + " stores"),
+        el("s-heading", v.title),
+        meta,
+        el("s-text", "Recreated by " + v.stores + (v.stores===1?" store":" stores")),
         use,
       );
-      list.append(card);
+      card.append(body); list.append(card);
     }
     if (!rows.length) {list.append(el("p", "No published references yet."));return;}
     const plan = await access;
     if (rev !== revision) return;
     if (plan.pro) {for (const use of buttons) use.disabled = false;return;}
     if (!plan.available) {status.textContent = "Shopify could not verify your plan. Reopen Recreate to retry.";return;}
-    const note = el("div", null, "library-plan-note");
+    const note = el("s-banner", null, "library-plan-note");
     const badge = el("s-badge", "Pro");
-    note.append(badge, el("span", "Recreate a Featured or Community video with CreatorVex Pro."), action("View plans", openPlans, status, true));
-    list.before(note);
+    const message=el("div",null,"rc-toolbar");
+    message.append(badge, el("s-text", "Recreate a Featured or Community video with CreatorVex Pro."), action("View plans", openPlans, status, true));
+    note.append(message);list.before(note);
 
   }
   for (const [f, t] of [
@@ -223,7 +229,7 @@ export function studio(root, p, api, onJob, openPlans) {
     ["most", "Most Recreated"],
     ["newest", "Newest"],
   ]) {
-    const b = action(t, () => filter(f), status);
+    const b = action(t, () => filter(f), status, true);
     b.dataset.filter = f;
     tabs.append(b);
   }
