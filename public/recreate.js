@@ -25,11 +25,12 @@ function select(items) {
   }
   return n;
 }
-function player(url) {
+function player(url, libraryReference = false) {
   const v = el("video");
   v.src = url;
   v.playsInline = true;
   v.controls = true;
+  if (libraryReference) v.setAttribute("controlslist", "nodownload");
   v.preload = "metadata";
   return v;
 }
@@ -158,7 +159,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
     const layout = el("div",null,"rc-config-layout"), details = el("div",null,"rc-details"), footer = el("div",null,"rc-toolbar");
     footer.append(cost,generate);
     details.append(controls,el("s-heading","Product reference photos"),photos,footer);
-    layout.append(player(v.url),details);
+    layout.append(player(v.url, v.kind === "featured" || v.kind === "community"),details);
     section.append(layout);config.replaceChildren(section);
     config.scrollIntoView({ block: "nearest" });
   }
@@ -201,7 +202,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
       const card = el("s-section"), body = el("div", null, "rc-card"), meta = el("div",null,"rc-meta");
       meta.append(el("s-badge",v.category),el("s-text",Number(v.seconds).toFixed(1)+"s"));
       body.append(
-        player(v.url),
+        player(v.url, true),
         el("s-heading", v.title),
         meta,
         el("s-text", "Recreated by " + v.stores + (v.stores===1?" store":" stores")),
@@ -264,7 +265,7 @@ export function publicLibrary(root, api, onSelect, openPlans) {
         banner.style.display="";
       }
       for(const v of rows){
-        const card=el("s-section"),body=el("div",null,"rc-card"),meta=el("div",null,"rc-meta"),video=player(v.url);
+        const card=el("s-section"),body=el("div",null,"rc-card"),meta=el("div",null,"rc-meta"),video=player(v.url,true);
         video.setAttribute("aria-label",v.title||"Reference video");
         video.addEventListener("play",()=>{for(const other of list.querySelectorAll("video"))if(other!==video)other.pause();});
         meta.append(el("s-badge",v.kind==="featured"?"Featured":"Community"),el("s-badge",v.category),el("s-text",Number(v.seconds).toFixed(1)+"s"));
