@@ -3,17 +3,37 @@ import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
 const $=id=>document.getElementById(id);
 let creditBalance=null;
-let billingBusy=false;
+let billingBusy=false;let supportTimer=null;
 async function openPlans(){
  $("plans").hidden=false;$("plans").scrollIntoView({block:"start"});$("planStatus").textContent="Checking your Shopify plan…";$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("cancelPlan").hidden=true;$("planUnavailable").hidden=true;
  try{const b=await api("billing");$("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro"+(Number.isSafeInteger(b.subscriptionPriceCents)?" ($"+(b.subscriptionPriceCents/100).toFixed(2)+"/month)":""):"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
 }
+const money=c=>"$"+(c/100).toFixed(2);
+const promoFields=kind=>kind==="pro"?[$("proPromo"),$("proPromoStatus")]:[$("creditsPromo"),$("creditsPromoStatus")];
+let promoRevision={pro:0,credits:0};
+function resetPromo(kind){promoRevision[kind]++;const [,status]=promoFields(kind);status.textContent="";status.className="";if(kind==="credits"){const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · "+money(q*20);$("buyCredits").textContent="Buy "+q+" credits — "+money(q*20)}else $("upgradePlan").textContent="Start 7-day free trial"}
+async function checkPromo(kind){
+ const [field,status]=promoFields(kind),quantity=kind==="credits"?Number($("buyQuantity").value):0,code=field.value.trim(),revision=++promoRevision[kind];
+ status.textContent="Checking price…";
+ try{const quote=await api("billing/quote",{kind,quantity,promoCode:code});if(revision!==promoRevision[kind])throw Error("Price changed. Apply again.");
+  status.className="promo-success";status.textContent=quote.code?(quote.percentOff+"% off · "+money(quote.amountCents)+(kind==="pro"?"/month for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" · code "+quote.code):"Standard price: "+money(quote.amountCents);
+  if(kind==="credits"){$("creditQuote").textContent=quantity+" credits · "+money(quote.amountCents);$("buyCredits").textContent="Buy "+quantity+" credits — "+money(quote.amountCents)}
+  else $("upgradePlan").textContent=quote.code?"Start trial — then "+money(quote.amountCents)+"/month":"Start 7-day free trial";
+  return quote;
+ }catch(e){if(revision===promoRevision[kind]){resetPromo(kind);status.className="error";status.textContent=e.message}throw e}
+}
 async function startCheckout(kind){
  if(billingBusy)return;const quantity=Number($("buyQuantity").value);
  if(kind==="credits"&&(!Number.isSafeInteger(quantity)||quantity<10||quantity>1000)){notice("Choose 10 to 1,000 credits.",true);return}
- if(!confirm(kind==="pro"?"Continue to Shopify to approve CreatorVex Pro ($14.99/month after eligible 7-day trial)?":"Continue to Shopify to purchase "+quantity+" credits for $"+(quantity*.2).toFixed(2)+"?"))return;
- billingBusy=true;$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("billingNotice").textContent="Opening Shopify checkout…";
- try{const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{})});if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
+ billingBusy=true;$("upgradePlan").disabled=true;$("buyCredits").disabled=true;
+ try{
+  const quote=await checkPromo(kind);
+  const description=kind==="pro"?"CreatorVex Pro "+money(quote.amountCents)+"/month"+(quote.code?" for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" after eligible 7-day trial":quantity+" credits for "+money(quote.amountCents);
+  if(!confirm("Continue to Shopify to approve "+description+"?"))return;
+  $("billingNotice").textContent="Opening Shopify checkout…";
+  const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{}),promoCode:quote.code,expectedAmountCents:quote.amountCents});
+  if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}await openPlans()
+ }catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
 }
 async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
@@ -295,7 +315,7 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);$("history").hidden=true;$("studio").hidden=false;$("creatorsPage").hidden=true;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>{const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · $"+(q*.2).toFixed(2);$("buyCredits").textContent="Buy "+q+" credits — $"+(q*.2).toFixed(2)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
+$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>resetPromo("credits");for(const [kind,id] of [["pro","applyProPromo"],["credits","applyCreditsPromo"]]){$(id).onclick=()=>checkPromo(kind).catch(()=>{});promoFields(kind)[0].oninput=()=>resetPromo(kind)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
 
 const showcaseLabels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
 const showcaseDemo=[{poster:"/static/cvx-product.svg",title:"Product detail"},{poster:"/static/cvx-scene.svg",title:"Lifestyle creative"},{poster:"/static/cvx-product.svg",title:"Product hero"}];
@@ -366,7 +386,7 @@ $("closeSettings").onclick=()=>{showcaseRevision++;stopShowcasePreview();$("disp
 for(const id of ["showcaseLayout","showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"]){const el=$(id);el.addEventListener("change",renderSettingsPreview);if(id==="showcaseHeading")el.addEventListener("input",renderSettingsPreview)}
 $("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{layout:$("showcaseLayout").value,heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
 
-const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","settings","billing","creators","analytics"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();}
+const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","settings","billing","creators","analytics","admin","support"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();if(page==="support")openSupport();}
 
 function creatorField(tag,label,value=""){
  const el=node(tag);el.setAttribute("label",label);el.value=String(value);return el
@@ -676,3 +696,55 @@ async function loadSavedPreviews(current){
  }
  more.textContent="Load more previews";more.onclick=load;await load();
 }
+
+async function checkOwnerNav(){
+ try{const r=await api("admin/access");if(r.admin&&!document.querySelector("s-app-nav [href='/admin']")){const link=node("s-link","Admin");link.setAttribute("href","/admin");document.querySelector("s-app-nav").append(link)}}catch{}
+}
+async function updateSupportUnread(){try{const r=await api("support/unread");$("supportUnread").hidden=!r.unread;$("supportUnread").textContent=String(r.unread||"")}catch{}}
+$("supportBubble").onclick=()=>{const q=new URLSearchParams(location.search);location.assign("/support"+(q.size?"?"+q:""))};
+function field(label,input){const box=node("label",null,"admin-field");box.append(node("span",label),input);return box}
+function nativeInput(type,value="",placeholder=""){const el=node("input");el.type=type;el.value=String(value);el.placeholder=placeholder;return el}
+async function openAdmin(){
+ const current=++epoch,root=$("adminContent");$("adminPage").hidden=false;root.replaceChildren(loading("Verifying owner access…"));
+ try{const access=await api("admin/access");if(current!==epoch)return;if(!access.admin){root.replaceChildren(node("p","Owner access required."));return}
+  const head=node("div",null,"heading");head.append(node("h2","CreatorVex Admin"),node("span","Afterwin only","pill"));
+  const tabs=node("div",null,"admin-tabs"),content=node("div");const promos=button("Discount codes",()=>renderPromos(content),"secondary"),support=button("Support inbox",()=>renderSupport(content,true),"secondary");tabs.append(promos,support);root.replaceChildren(head,tabs,content);renderPromos(content);
+ }catch(e){if(current===epoch)root.replaceChildren(node("p",e.message))}
+}
+async function renderPromos(root){
+ clearTimeout(supportTimer);root.replaceChildren(loading("Loading discount codes…"));
+ try{
+  const r=await api("admin/promos");if(!root.isConnected)return;
+  const form=node("form",null,"promo-form"),code=nativeInput("text","","WELCOME20"),kind=node("select"),percent=nativeInput("number",20),cycles=nativeInput("number",1),max=nativeInput("number"),expiry=nativeInput("datetime-local");
+  for(const [v,t] of [["pro","Pro subscription"],["credits","Credit purchases"],["both","Both"]]){const o=node("option",t);o.value=v;kind.append(o)}
+  code.maxLength=32;code.required=true;percent.min=1;percent.max=90;cycles.min=1;cycles.max=12;max.min=1;max.max=100000;
+  const submit=node("button","Create code","admin-primary");submit.type="submit";const status=node("p");status.setAttribute("role","status");
+  form.append(field("Code",code),field("Applies to",kind),field("Discount (%)",percent),field("Pro paid billing cycles",cycles),field("Maximum redemptions (optional)",max),field("Expiry (optional, local time)",expiry),submit,status);
+  form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{await api("admin/promos",{code:code.value,kind:kind.value,percentOff:Number(percent.value),cycles:Number(cycles.value),maxUses:max.value?Number(max.value):null,expiresAt:expiry.value?new Date(expiry.value).toISOString():null});await renderPromos(root)}catch(e){status.textContent=e.message}finally{submit.disabled=false}};
+  const list=node("div",null,"admin-promo-list");for(const p of r.promos){const tile=node("article",null,"tile");tile.append(node("h3",p.code),node("p",p.percent_off+"% off · "+p.kind+(p.kind!=="credits"?" · "+p.cycles+" paid billing cycle(s)":"")),node("small",(p.active?"Active":"Paused")+" · "+p.redeemed+" redeemed · "+p.reserved_or_used+" reserved/used"+(p.max_uses?" / "+p.max_uses:"")),node("small",p.expires_at?"Expires "+new Date(p.expires_at).toLocaleString():"No expiry"));const toggle=button(p.active?"Pause code":"Activate code",async()=>{toggle.disabled=true;try{await api("admin/promos",{action:"toggle",code:p.code,active:!p.active});await renderPromos(root)}catch(e){notice(e.message,true)}finally{toggle.disabled=false}},"secondary");tile.append(toggle);list.append(tile)}
+  if(!r.promos.length)list.append(node("p","No discount codes yet."));
+  root.replaceChildren(node("h3","Create discount code"),node("p","One redemption per store per code. Discounts are confirmed in Shopify before charging. A paused code cannot be used for new checkouts."),form,node("h3","Existing codes"),list);
+ }catch(e){root.replaceChildren(node("p",e.message))}
+}
+async function openSupport(){++epoch;$("supportPage").hidden=false;renderSupport($("supportContent"),false)}
+function renderSupport(root,isAdmin){
+ clearTimeout(supportTimer);const instance=Symbol();root.supportInstance=instance;
+ const heading=node("h2",isAdmin?"Support inbox":"CreatorVex Support");
+ const shell=node("div",null,"support-shell"+(isAdmin?" admin-inbox":"")),threads=node("div",null,"support-threads"),room=node("div",null,"support-room");
+ const title=node("strong",isAdmin?"Select a conversation":"Chat with our support team"),messages=node("div",null,"support-messages"),status=node("p",null,"support-status"),form=node("form",null,"support-compose"),body=node("textarea"),send=node("button","Send","admin-primary"),close=node("button","Close conversation","admin-secondary");body.maxLength=3000;body.placeholder="Write your message…";body.setAttribute("aria-label","Support message");send.type="submit";close.type="button";close.hidden=!isAdmin;form.append(body,send);
+ room.append(title,messages,status,form,close);if(isAdmin)shell.append(threads);shell.append(room);root.replaceChildren(heading,node("p",isAdmin?"Messages from installed stores.":"Send a message here. Our team will reply in this conversation. Do not share passwords or payment details."),shell);
+ let selected="",sending=false,busy=false,lastId="",revision=0;
+ const alive=()=>root.isConnected&&root.supportInstance===instance&&!(root.closest("[hidden]"));
+ function paint(data){const bottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<60;const newest=data.messages.at(-1)?.id||"";if(newest===lastId&&messages.children.length)return;lastId=newest;messages.replaceChildren();if(!data.messages.length)messages.append(node("p","No messages yet."));for(const m of data.messages){const bubble=node("div",null,"support-message"+(m.sender===(isAdmin?"admin":"merchant")?" own":""));bubble.append(node("span",m.body),node("small",(m.sender==="admin"?"Support":"Merchant")+" · "+new Date(m.created_at).toLocaleString()));messages.append(bubble)}if(bottom||data.messages.length===1)messages.scrollTop=messages.scrollHeight}
+ async function refresh(){
+  if(!alive()||busy)return;busy=true;const rev=revision;try{
+   if(isAdmin){const r=await api("admin/support");if(!alive()||rev!==revision)return;threads.replaceChildren();if(!r.threads.length)threads.append(node("p","No conversations yet."));for(const t of r.threads){const b=node("button",null,"support-thread");b.type="button";b.setAttribute("aria-pressed",String(selected===t.shop));b.append(node("strong",(t.unread?"● ":"")+(t.store_name||t.shop)),node("small",t.shop+" · "+t.status),node("small",(t.preview||"").slice(0,100)));b.onclick=()=>{selected=t.shop;revision++;lastId="";messages.replaceChildren();title.textContent=t.shop;body.value="";void refresh()};threads.append(b)}if(!selected){form.hidden=true;close.hidden=true;return}}
+   form.hidden=false;close.hidden=!isAdmin;
+   const data=await api(isAdmin?"admin/support/thread?shop="+encodeURIComponent(selected):"support");if(!alive()||rev!==revision)return;paint(data);status.textContent=data.status==="closed"?"Conversation closed. Sending a message reopens it.":"";if(isAdmin)close.disabled=data.status==="closed";else void updateSupportUnread()
+  }catch(e){if(alive())status.textContent=e.message}finally{busy=false;if(alive()){clearTimeout(supportTimer);supportTimer=setTimeout(refresh,4000)}}
+ }
+ form.onsubmit=async e=>{e.preventDefault();if(sending||!body.value.trim()||isAdmin&&!selected)return;sending=true;send.disabled=true;const value=body.value,shop=selected;try{await api(isAdmin?"admin/support/thread":"support",{body:value,...(isAdmin?{shop}:{})});if(selected===shop&&body.value===value)body.value="";await refresh()}catch(e){status.textContent=e.message}finally{sending=false;send.disabled=false}};
+ close.onclick=async()=>{if(!selected||!confirm("Close this conversation?"))return;try{await api("admin/support/thread",{shop:selected,action:"close"});await refresh()}catch(e){status.textContent=e.message}};
+ void refresh();
+}
+void checkOwnerNav();void updateSupportUnread();setInterval(()=>{if(!document.hidden)void updateSupportUnread()},30000);
