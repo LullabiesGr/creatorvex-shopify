@@ -71,7 +71,7 @@
     for(const [item,preview] of previews){
      if(root.isConnected&&visible.has(item)&&!dialog.open&&!document.hidden){
       if(!preview.getAttribute("src"))preview.src=item.dataset.video;
-      preview.play().catch(()=>{});
+      if(preview.paused&&(!preview.ended||preview.loop))preview.play().catch(()=>{});
      }else preview.pause();
     }
    }
