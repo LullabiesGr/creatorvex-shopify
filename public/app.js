@@ -6,12 +6,12 @@ let creditBalance=null;
 let billingBusy=false;
 async function openPlans(){
  $("plans").hidden=false;$("plans").scrollIntoView({block:"start"});$("planStatus").textContent="Checking your Shopify plan…";$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("cancelPlan").hidden=true;$("planUnavailable").hidden=true;
- try{const b=await api("billing");$("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro":"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
+ try{const b=await api("billing");$("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro"+(Number.isSafeInteger(b.subscriptionPriceCents)?" ($"+(b.subscriptionPriceCents/100).toFixed(2)+"/month)":""):"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
 }
 async function startCheckout(kind){
  if(billingBusy)return;const quantity=Number($("buyQuantity").value);
  if(kind==="credits"&&(!Number.isSafeInteger(quantity)||quantity<10||quantity>1000)){notice("Choose 10 to 1,000 credits.",true);return}
- if(!confirm(kind==="pro"?"Continue to Shopify to approve CreatorVex Pro ($6.99/month after eligible 7-day trial)?":"Continue to Shopify to purchase "+quantity+" credits for $"+(quantity*.2).toFixed(2)+"?"))return;
+ if(!confirm(kind==="pro"?"Continue to Shopify to approve CreatorVex Pro ($14.99/month after eligible 7-day trial)?":"Continue to Shopify to purchase "+quantity+" credits for $"+(quantity*.2).toFixed(2)+"?"))return;
  billingBusy=true;$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("billingNotice").textContent="Opening Shopify checkout…";
  try{const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{})});if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
 }
@@ -220,7 +220,7 @@ async function openShowcase(job,card){
  const panel=node("section",null,"cvx-showcase-settings");panel.append(loading("Loading product showcase…"));card.append(panel);
  try{
   const state=await api("jobs/"+job.id+"/showcase");
-  if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $6.99/month, 7-day Shopify trial.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
+  if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month, 7-day Shopify trial.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
   const select={value:(await api("showcase-settings")).layout,disabled:false};
   const info=node("p",state.count+" video(s) in this product's showcase.");
   const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing.");

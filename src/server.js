@@ -235,7 +235,7 @@ app.post("/api/billing/start",async(req,res)=>{
   try{
    if(kind==="pro"){
     const {rows:[prior]}=await c.query("select exists(select 1 from creatorvex.billing_checkouts where shop=$1 and kind='pro' and test=$2 and status in ('active','canceled')) as used",[req.shop,test]);
-    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:prior.used?0:TRIAL_DAYS,items:[{plan:{appRecurringPricingDetails:{interval:"EVERY_30_DAYS",price:{amount:"6.99",currencyCode:"USD"}}}}]});
+    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:prior.used?0:TRIAL_DAYS,items:[{plan:{appRecurringPricingDetails:{interval:"EVERY_30_DAYS",price:{amount:(PRO_PRICE_CENTS/100).toFixed(2),currencyCode:"USD"}}}}]});
     result=data.appSubscriptionCreate;
    }else{
     const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
