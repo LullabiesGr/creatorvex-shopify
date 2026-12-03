@@ -7,7 +7,8 @@ import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCr
 import {stageVideo} from "./publish.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits} from "./credits.js";
-import {getShowcase,updateShowcase,videoEntry,layouts} from "./showcase.js";
+import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
+import {installImagePublishing} from "./image-publishing.js";
 import {previewClips,creationClips} from "./settings-preview.js";
 import express from "express";
 import {installQuality} from "./quality.js";
@@ -111,11 +112,12 @@ app.get("/api/showcase-settings",async(req,res)=>{
 });
 app.get("/api/showcase-preview",async(req,res)=>{
  const {rows}=await db.query("select j.video_url,j.shopify_file_id,c.product->>'id' as product_id,c.product->>'title' as product_title,c.product->'images'->>0 as poster from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id and c.shop=j.shop where j.shop=$1 and j.status='completed' and j.video_url is not null order by j.created_at desc limit 30",[req.shop]);
- const candidates=[...new Set(rows.filter(r=>r.shopify_file_id).map(r=>r.product_id))].slice(0,3);
+ const {rows:imageRows}=await db.query("select p.shopify_file_id,c.product->>'id' as product_id,c.product->>'title' as product_title,c.product->'images'->>0 as poster from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.shop=$1 and p.status='completed' and p.shopify_file_id is not null order by p.created_at desc limit 30",[req.shop]);
+ const candidates=[...new Set([...rows.filter(r=>r.shopify_file_id),...imageRows].map(r=>r.product_id))].slice(0,6);
  for(const id of candidates){
-  try{const {config}=await getShowcase((q,v)=>admin(req,q,v),id),clips=previewClips(config.videos);if(clips.length)return res.json({source:"published",productTitle:rows.find(r=>r.product_id===id)?.product_title||"Product",clips})}catch{}
+  try{const {config}=await getShowcase((q,v)=>admin(req,q,v),id),clips=previewClips(config.videos,config.images);if(clips.length){const p=[...rows,...imageRows].find(r=>r.product_id===id);return res.json({source:"published",productTitle:p?.product_title||"Product",productImage:p?.poster||null,clips})}}catch{}
  }
- const clips=creationClips(rows);res.json({source:clips.length?"creations":"demo",clips});
+ const clips=creationClips(rows);res.json({source:clips.length?"creations":"demo",productImage:rows[0]?.poster||null,productTitle:rows[0]?.product_title||null,clips});
 });
 app.post("/api/showcase-settings",async(req,res)=>{
  const b=req.body||{};
@@ -271,6 +273,7 @@ app.get("/api/account",async(req,res)=>{
 installCreators(app,{db,reserve,shopProfile,currentPlan});
 const previewWorker=installPreviews(app,{db,reserve,shopProfile});
 installAnalytics(app,{db,currentPlan});
+installImagePublishing(app,{db,admin,currentPlan,requirePro});
 app.get("/api/models",(req,res)=>res.json({models:publicModels()}));
 app.post("/api/concepts",async(req,res)=>{
   const purpose=req.body?.purpose??"advertising";if(!PURPOSES.includes(purpose))throw fail(400,"Invalid video purpose.");
@@ -380,14 +383,14 @@ async function showcaseJob(req){
 app.get("/api/jobs/:id/showcase",async(req,res)=>{
   const job=await showcaseJob(req);
   const {config}=await getShowcase((q,v)=>admin(req,q,v),job.product_id);
-  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length,billing:await currentPlan(req,true)});
+  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:showcaseCount(config),billing:await currentPlan(req,true)});
 });
 app.post("/api/jobs/:id/showcase",async(req,res)=>{
   const job=await showcaseJob(req),action=req.body?.action;
   if(!["remove","layout"].includes(action))throw fail(400,"Invalid action.");
   if(action==="layout")await requirePro(req);
   const config=await updateShowcase((q,v)=>admin(req,q,v),job.product_id,{action,layout:req.body?.layout,fileId:job.shopify_file_id});
-  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:config.videos.length});
+  res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:showcaseCount(config)});
 });
 app.post("/api/jobs/:id/publish",async(req,res)=>{
   if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
@@ -430,7 +433,7 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
     const video=videoEntry(check.node,job.product_title);
     const config=await updateShowcase((q,v)=>admin(req,q,v),job.product_id,{action:"add",layout,fileId,video});
     await db.query("update creatorvex.jobs set publish_status='ready',publish_error=null where id=$1 and shop=$2 and publish_status='processing'",[id,shop]);
-    return res.json({status:"showcase_published",layout:config.layout,count:config.videos.length});
+    return res.json({status:"showcase_published",layout:config.layout,count:showcaseCount(config)});
   }
   const claim=await db.query("update creatorvex.jobs set publish_status='linking' where id=$1 and shop=$2 and publish_status in ('processing','failed','ready') returning id",[id,shop]);
   if(!claim.rowCount)return res.json({status:"linking"});

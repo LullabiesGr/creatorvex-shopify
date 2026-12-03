@@ -24,3 +24,17 @@ export async function stageVideo(videoUrl,id,admin){
  if(!uploaded.ok)throw Error("Staged upload failed");
  return target.resourceUrl;
 }
+
+export async function stageImage(bytes,id,admin){
+ if(!Buffer.isBuffer(bytes)||bytes.length<12||bytes.length>5*1024*1024||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255)throw Error("Invalid JPEG image");
+ const filename="creatorvex-preview-"+id+".jpg";
+ const data=await admin("mutation($input:[StagedUploadInput!]!){stagedUploadsCreate(input:$input){stagedTargets{url resourceUrl parameters{name value}} userErrors{message}}}",{input:[{filename,mimeType:"image/jpeg",resource:"IMAGE",httpMethod:"POST",fileSize:String(bytes.length)}]});
+ const result=data.stagedUploadsCreate,target=result?.stagedTargets?.[0];
+ if(result?.userErrors?.length||!target?.url||!target.resourceUrl)throw Error("Image staging rejected");
+ const upload=new URL(target.url);if(upload.protocol!=="https:"||upload.username||upload.password||upload.port)throw Error("Invalid staging URL");
+ const form=new FormData();for(const p of target.parameters)form.append(p.name,p.value);
+ form.append("file",new Blob([bytes],{type:"image/jpeg"}),filename);
+ const uploaded=await fetch(upload,{method:"POST",body:form,redirect:"error",signal:AbortSignal.timeout(45000)});
+ if(!uploaded.ok)throw Error("Staged image upload failed");
+ return target.resourceUrl;
+}
