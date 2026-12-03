@@ -316,7 +316,7 @@ async function downloadVideo(job,b,status){
 }
 function videoCard(job){
  const card=node("div",null,"tile");card.append(node("h3",job.concept_title||"Product video"),node("small",job.product_title||""),node("span",job.status.replaceAll("_"," "),"pill"));
- if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.playsInline=true;v.preload="metadata";card.append(v);if(job.status==="completed"){const status=node("p");status.setAttribute("role","status");const download=button("Download video",()=>downloadVideo(job,download,status),"secondary");card.append(download,status)}}
+ if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.setAttribute("controlslist","nodownload");v.playsInline=true;v.preload="metadata";card.append(v);if(job.status==="completed"){const status=node("p");status.setAttribute("role","status");const download=button("Download video",()=>downloadVideo(job,download,status),"secondary");card.append(download,status)}}
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
  if(job.status==="completed"&&job.video_url){
