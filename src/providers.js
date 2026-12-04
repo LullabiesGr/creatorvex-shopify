@@ -7,7 +7,7 @@ export async function jsonRequest(url, options = {}, timeout = 45000) {
   const response = await fetch(url, {...options, redirect:"error", signal:AbortSignal.timeout(timeout)});
   if (!response.ok) {
     // Don't log provider bodies, which may contain secrets or private product data.
-    throw new Error("Provider request failed (HTTP " + response.status + ")");
+    throw Object.assign(new Error("Provider request failed (HTTP " + response.status + ")"),{httpStatus:response.status});
   }
   return response.json();
 }
