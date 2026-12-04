@@ -220,7 +220,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
     details.append(controls,el("s-heading","Product reference photos"),photos);
     const promptSlot=el("div");details.append(promptSlot,footer);
     access.then(plan=>{if(!promptSlot.isConnected)return;if(plan.pro)promptSlot.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status,{edit:true,onEdit:value=>{directionOverride=value;update()}}));else if(plan.available)promptSlot.append(action("View prompt · Pro",openPlans,status,true));});
-    layout.append(v.kind==="private"?player(v.url):libraryPreview(v),details);
+    layout.append(v.kind==="featured"||v.kind==="community"?libraryPreview(v):player(v.url),details);
     section.append(layout);config.replaceChildren(section);
     config.scrollIntoView({ block: "nearest" });
   }
