@@ -46,3 +46,22 @@ export function imageEntry(file,title){
  if(!url||!/^gid:\/\/shopify\/MediaImage\/\d+$/.test(file?.id||""))throw fail(409,"Shopify is preparing the image. Try again shortly.");
  return {id:file.id,url,poster:url,title:String(title||"Product image").slice(0,160)};
 }
+
+// Fallback for themes where the app-owned Liquid field is not available.
+// Never return unpublished products, unrelated products or provider URLs.
+export async function publicShowcase(admin,productId){
+ if(typeof productId!=="string"||!/^\d{1,24}$/.test(productId))throw fail(400,"Invalid product.");
+ const gid="gid://shopify/Product/"+productId;
+ const data=await admin("query($q:String!,$ns:String!,$key:String!){products(first:1,query:$q){nodes{id status metafield(namespace:$ns,key:$key){value}}}}",{q:"id:"+productId+" AND published_status:published",ns:namespace,key});
+ const product=data.products?.nodes?.find(p=>p.id===gid&&p.status==="ACTIVE");
+ if(!product)return null;
+ const config=readShowcase(product.metafield);
+ const clean=(item,kind)=>{
+  if(!item||!(kind==="video"?/^gid:\/\/shopify\/Video\/\d+$/:/^gid:\/\/shopify\/MediaImage\/\d+$/).test(item.id||""))return null;
+  const url=shopifyMediaUrl(item.url);if(!url)return null;
+  return {id:item.id,url,poster:shopifyMediaUrl(item.poster),title:String(item.title||"Product media").slice(0,160)};
+ };
+ const videos=config.videos.slice(0,12).map(v=>clean(v,"video")).filter(Boolean);
+ const images=(config.images||[]).slice(0,12-videos.length).map(v=>clean(v,"image")).filter(Boolean);
+ return {layout:config.layout,videos,images};
+}
