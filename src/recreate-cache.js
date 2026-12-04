@@ -32,13 +32,15 @@ export const correctMedia=(bytes,size,digest)=>Buffer.isBuffer(bytes)&&bytes.len
 export function createR2Cache(env=process.env){
  const account=env.R2_ACCOUNT_ID,bucket=env.R2_BUCKET,access=env.R2_ACCESS_KEY_ID,secret=env.R2_SECRET_ACCESS_KEY;
  if(env.R2_CACHE_ENABLED!=="true"||! /^[a-f0-9]{32}$/i.test(account||"")||! /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket||"")||!access||!secret)return null;
- let sdkPromise;
+ let sdkPromise,blockedUntil=0;
+ function block(){blockedUntil=Date.now()+60000}
  async function sdk(){
   if(!sdkPromise)sdkPromise=import("@aws-sdk/client-s3").then(m=>({m,client:new m.S3Client({region:"auto",endpoint:"https://"+account+".r2.cloudflarestorage.com",forcePathStyle:true,credentials:{accessKeyId:access,secretAccessKey:secret},requestChecksumCalculation:"WHEN_REQUIRED",responseChecksumValidation:"WHEN_REQUIRED",maxAttempts:1})}));
   return sdkPromise;
  }
  return {
   async get(key,size,digest){
+   if(Date.now()<blockedUntil)return null;
    try{
     const {m,client}=await sdk(),signal=AbortSignal.timeout(10000);
     const r=await client.send(new m.GetObjectCommand({Bucket:bucket,Key:key}),{abortSignal:signal});
@@ -46,10 +48,11 @@ export function createR2Cache(env=process.env){
     const chunks=[];let total=0;
     for await(const chunk of r.Body){total+=chunk.length;if(total>size||signal.aborted){r.Body.destroy?.();return null}chunks.push(chunk)}
     const bytes=Buffer.concat(chunks,total);return correctMedia(bytes,size,digest)?bytes:null;
-   }catch{return null}
+   }catch(e){if(e?.name!=="NoSuchKey"&&e?.$metadata?.httpStatusCode!==404)block();return null}
   },
   async put(key,bytes,digest){
-   try{const {m,client}=await sdk();await client.send(new m.PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:"video/mp4",ContentLength:bytes.length,Metadata:{sha256:digest}}),{abortSignal:AbortSignal.timeout(10000)});return true}catch{return false}
+   if(Date.now()<blockedUntil)return false;
+   try{const {m,client}=await sdk();await client.send(new m.PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:"video/mp4",ContentLength:bytes.length,Metadata:{sha256:digest}}),{abortSignal:AbortSignal.timeout(10000)});return true}catch{block();return false}
   },
   async remove(key){
    const {m,client}=await sdk();await client.send(new m.DeleteObjectCommand({Bucket:bucket,Key:key}),{abortSignal:AbortSignal.timeout(10000)});
