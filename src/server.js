@@ -80,7 +80,7 @@ app.get("/proxy/showcase-access",async(req,res)=>{
  if(!account)return res.json({pro:false});
  const hit=entitlementCache.get(shop);
  if(hit&&hit.until>Date.now())return res.json({pro:hit.pro});
- try{const token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});const pro=Boolean(activePro(data,{allowTest:billingTest()}));if(entitlementCache.size>2000)entitlementCache.clear();entitlementCache.set(shop,{pro,until:Date.now()+30000});res.json({pro})}catch{res.json({pro:false})}
+ try{const token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});const pro=Boolean(activePro(data,{allowTest:billingTest(data)}));if(entitlementCache.size>2000)entitlementCache.clear();entitlementCache.set(shop,{pro,until:Date.now()+30000});res.json({pro})}catch{res.json({pro:false})}
 });
 app.use("/api",(req,res,next)=>{
   try{
@@ -153,9 +153,10 @@ async function reserve(shop,fn){
   catch(e){await client.query("rollback");throw e}finally{client.release()}
 }
 async function shopProfile(req){
- const {shop}=await admin(req,"query { shop { id name email myshopifyDomain } }",{});
- return shop;
+ if(!req.shopProfilePromise)req.shopProfilePromise=admin(req,"query { shop { id name email myshopifyDomain plan { partnerDevelopment } } }",{}).then(d=>d.shop);
+ return req.shopProfilePromise;
 }
+async function billingMode(req){return billingTest({shop:await shopProfile(req)})}
 const billingSecret=()=>process.env.SHOPIFY_API_SECRET.trim();
 async function billingLock(shop,fn){
  const c=await db.connect();try{await c.query("begin");await c.query("set local lock_timeout='12s'");await c.query("select pg_advisory_xact_lock(726614,hashtext($1))",[shop]);const result=await fn(c);await c.query("commit");return result}catch(e){await c.query("rollback");throw e}finally{c.release()}
@@ -179,7 +180,8 @@ async function offlineToken(shop,req=null){
  });
 }
 async function currentPlan(req){
- const state=planFromSubscription(activePro(await admin(req,subscriptionQuery,{}),{allowTest:billingTest()}));
+ const data=await admin(req,subscriptionQuery,{});
+ const state=planFromSubscription(activePro(data,{allowTest:billingTest(data)}));
  return state;
 }
 async function walletPlan(req){try{return await currentPlan(req)}catch{return {pro:false,available:false}}}
@@ -191,8 +193,9 @@ async function requirePro(req){
  await offlineToken(req.shop,req);entitlementCache.delete(req.shop);
 }
 const purchaseQuery="query($id:ID!){node(id:$id){... on AppPurchaseOneTime{id name status test price{amount currencyCode}} ... on AppSubscription{id name status test}}}";
-async function reconcile(req,{abandonPro=false}={}){
- const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','abandoned','active') and charge_id is not null order by case when status='pending' then 0 when status='abandoned' then 1 else 2 end,created_at desc limit 50",[req.shop,billingTest()]);
+async function reconcile(req,{abandonPro=false,test}={}){
+ const mode=test??await billingMode(req);
+ const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','abandoned','active') and charge_id is not null order by case when status='pending' then 0 when status='abandoned' then 1 else 2 end,created_at desc limit 50",[req.shop,mode]);
  for(const row of rows){
   let charge;try{charge=(await admin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
   if(!charge||charge.id!==row.charge_id||charge.test!==row.test)continue;
@@ -227,19 +230,18 @@ app.get("/billing/return",(req,res)=>{
  res.redirect(303,"https://"+shop+"/admin/apps/"+key+"?billing=return");
 });
 app.get("/api/billing",async(req,res)=>{
- const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req,{abandonPro:true});
+ const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));const test=await billingMode(req);await reconcile(req,{abandonPro:true,test});
  const state=await currentPlan(req);if(state.pro){try{await offlineToken(req.shop,req)}catch{state.storefrontUnavailable=true}}
  entitlementCache.delete(req.shop);
  await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));
- res.json({...state,communityEarnings:await communityEarnings(db,req.shop),testMode:billingTest(),creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
+ res.json({...state,communityEarnings:await communityEarnings(db,req.shop),testMode:test,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
 });
 app.post("/api/billing/start",async(req,res)=>{
  const kind=req.body?.kind;if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");
  const credits=kind==="credits"?req.body.quantity:0,code=normalizePromo(req.body.promoCode);baseQuote(kind,credits);
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
- const test=billingTest();
- if(test){const {shop}=await admin(req,"query { shop { plan { partnerDevelopment } } }",{});if(shop?.plan?.partnerDevelopment!==true)throw fail(503,"Billing is in development test mode. Real charges are disabled.")}
- await reconcile(req,{abandonPro:kind==="pro"});
+ const test=await billingMode(req);
+ await reconcile(req,{abandonPro:kind==="pro",test});
  if(kind==="pro"&&(await currentPlan(req)).pro)return res.json({alreadyActive:true});
  const checkout=await billingLock(req.shop,async c=>{
   const {rows:[pending]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind=$2 and test=$3 and status in ('creating','pending','unknown') order by created_at desc limit 1",[req.shop,kind,test]);
@@ -310,7 +312,7 @@ installCreators(app,{db,reserve,shopProfile,currentPlan});
 const previewWorker=installPreviews(app,{db,reserve,shopProfile,walletPlan});
 installAnalytics(app,{db,currentPlan});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
-installAdminSupport(app,{db,reserve,shopProfile,billingTest});
+installAdminSupport(app,{db,reserve,shopProfile,billingMode});
 installInspiration(app,{db,reserve,shopProfile});
 installRecreate(app,{db,reserve,shopProfile,walletPlan,ownerProfile:async req=>{
  const token=await exchange(req,true);
