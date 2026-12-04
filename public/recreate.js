@@ -74,11 +74,11 @@ async function upload(path, file, meta) {
 function promptPanel(api,path,status,{edit=false,onEdit}={}){
   const root=el("div",null,"rc-details"), content=el("div",null,"rc-details");
   const show=action("View prompt",async()=>{
-    if(content.childNodes.length){content.replaceChildren();return;}
+    if(content.childNodes.length){content.hidden=!content.hidden;return;}
     const r=await api(path);
     if(!root.isConnected)return;
     if(!r.prompt){content.append(el("p","Original prompt was not recorded for this older video."));return;}
-    const title=el("strong",r.kind==="recreation_instructions"?"Recreation instructions · not the original source prompt":"Prompt used for this generation");
+    const title=el("strong",r.kind==="recreation_instructions"?"Default recreation prompt · not the original source prompt":"Prompt used for this generation");
     const text=el("pre",r.prompt);text.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;margin:0";
     const copy=action("Copy prompt",async()=>{await navigator.clipboard.writeText(r.prompt);status.textContent="Prompt copied."},status,true);
     content.append(title,text,copy);
