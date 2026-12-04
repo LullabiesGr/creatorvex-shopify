@@ -24,6 +24,8 @@ import {
   ratios,
 } from "./recreate-media.js";
 import { HF_MODEL, normalizeStatus } from "./providers.js";
+import { createMediaCache, createR2Cache, r2ObjectKey, correctMedia, MAX_CACHE_VIDEO } from "./recreate-cache.js";
+import { makePoster } from "./recreate-media.js";
 
 const videos = "creatorvex.recreate_videos",
   events = "creatorvex.recreate_usage";
@@ -119,6 +121,60 @@ export function installRecreate(
     next();
   };
   const raw = express.raw({ type: "video/mp4", limit: MAX_VIDEO_BYTES });
+  const cache=createMediaCache(),r2=createR2Cache(),posterJobs=new Map(),posterRetry=new Map();
+  async function publishedBytes(key,r){
+    if(r.status!=="published"||r.size>MAX_CACHE_VIDEO)return null;
+    const objectKey=r2ObjectKey(key,r.digest);
+    return cache.get(objectKey,r.size,async()=>{
+      const remote=await r2?.get(objectKey,r.size,r.digest);
+      if(remote)return remote;
+      const {rows:[data]}=await db.query("select media as bytes from "+videos+" where id=$1 and digest=$2 and status='published' and media is not null",[key,r.digest]);
+      if(!correctMedia(data?.bytes,r.size,r.digest))return null;
+      if(r2&&await r2.put(objectKey,data.bytes,r.digest)){
+        const {rows}=await db.query("select 1 from "+videos+" where id=$1 and digest=$2 and status='published' and media is not null",[key,r.digest]);
+        if(!rows.length)await r2.remove(objectKey).catch(()=>{});
+      }
+      return data.bytes;
+    });
+  }
+  // The bucket is never public. On withdrawal/deletion a durable queue removes copies.
+  let deleting=false;
+  async function drainR2Deletes(){
+    if(!r2||deleting)return;deleting=true;
+    try{
+      const {rows}=await db.query("select object_key,queued_at from creatorvex.recreate_r2_deletions order by queued_at limit 12");
+      for(const row of rows){
+        try{
+          await r2.remove(row.object_key);
+          await db.query("delete from creatorvex.recreate_r2_deletions where object_key=$1 and queued_at=$2",[row.object_key,row.queued_at]);
+        }catch{break}
+      }
+    }catch{console.warn("Recreate R2 deletion queue unavailable")}finally{deleting=false}
+  }
+  if(r2)setInterval(()=>void drainR2Deletes(),60000).unref();
+  app.get("/recreate-poster/:id",async(req,res)=>{
+    const key=id(req.params.id);
+    const {rows:[r]}=await db.query("select poster,digest,status,octet_length(media) as size from "+videos+" where id=$1 and status='published' and media is not null",[key]);
+    if(!r)return res.sendStatus(404);
+    let poster=r.poster;
+    if(!poster){
+      if(r.size>MAX_CACHE_VIDEO||((posterRetry.get(key)||0)>Date.now()))return res.sendStatus(404);
+      if(!posterJobs.has(key)){
+        if(posterJobs.size>=3)return res.sendStatus(503);
+        const work=(async()=>{
+          const bytes=await publishedBytes(key,r);
+          const jpg=bytes?await makePoster(bytes):null;
+          if(!jpg){if(posterRetry.size>=1000)posterRetry.clear();posterRetry.set(key,Date.now()+60000);return null}
+          const result=await db.query("update "+videos+" set poster=$3 where id=$1 and digest=$2 and status='published' and media is not null returning id",[key,r.digest,jpg]);
+          return result.rows.length?jpg:null;
+        })().finally(()=>posterJobs.delete(key));
+        posterJobs.set(key,work);
+      }
+      poster=await posterJobs.get(key);
+    }
+    if(!poster)return res.sendStatus(404);
+    res.set("Cache-Control","private, max-age=60").type("jpeg").send(poster);
+  });
   async function source(c, shop, jobId) {
     const {
       rows: [j],
@@ -134,6 +190,7 @@ export function installRecreate(
   async function save(req, kind, bytes, jobId = null) {
     const seconds = await inspectVideo(bytes),
       digest = createHash("sha256").update(bytes).digest("hex");
+    const poster=kind==="private"?null:await makePoster(bytes).catch(()=>null);
     const [title, category, direction] =
       kind === "private"
         ? ["Private upload", "Upload", ""]
@@ -171,7 +228,7 @@ export function installRecreate(
       } = await c.query(
         "insert into " +
           videos +
-          "(shop,kind,status,title,category,direction,source_job_id,consent_at,digest,media,seconds,public_prompt) values($1,$2,$3,$4,$5,$6,$7,case when $2='community' then now() end,$8,$9,$10,$11) on conflict do nothing returning id",
+          "(shop,kind,status,title,category,direction,source_job_id,consent_at,digest,media,seconds,public_prompt,poster) values($1,$2,$3,$4,$5,$6,$7,case when $2='community' then now() end,$8,$9,$10,$11,$12) on conflict do nothing returning id",
         [
           req.shop,
           kind,
@@ -186,6 +243,7 @@ export function installRecreate(
           bytes,
           seconds,
           publicPrompt,
+          poster,
         ],
       );
       if (!item) throw problem(409, "This video has already been submitted.");
@@ -199,7 +257,7 @@ export function installRecreate(
     const {
       rows: [r],
     } = await db.query(
-      "select octet_length(media) as size from " + videos + " where " + access,
+      "select octet_length(media) as size,digest,status from " + videos + " where " + access,
       [key, signed],
     );
     if (!r) return res.sendStatus(404);
@@ -211,6 +269,19 @@ export function installRecreate(
         .end();
     const start = range?.start ?? 0,
       end = range?.end ?? r.size - 1;
+    let bytes=null;
+    if(req.method!=="HEAD"){
+      const full=await publishedBytes(key,r);
+      if(full){
+        const {rows}=await db.query("select 1 from "+videos+" where id=$1 and digest=$2 and status='published' and media is not null",[key,r.digest]);
+        if(rows.length)bytes=full.subarray(start,end+1);
+      }
+      if(!bytes){
+        const {rows:[data]}=await db.query("select substring(media from $3::int for $4::int) as bytes from "+videos+" where "+access,[key,signed,start+1,end-start+1]);
+        if(!data)return res.sendStatus(404);
+        bytes=data.bytes;
+      }
+    }
     res.set({
       "Content-Type": "video/mp4",
       "Accept-Ranges": "bytes",
@@ -222,17 +293,7 @@ export function installRecreate(
         .status(206)
         .set("Content-Range", "bytes " + start + "-" + end + "/" + r.size);
     if (req.method === "HEAD") return res.end();
-    const {
-      rows: [data],
-    } = await db.query(
-      "select substring(media from $3::int for $4::int) as bytes from " +
-        videos +
-        " where " +
-        access,
-      [key, signed, start + 1, end - start + 1],
-    );
-    if (!data) return res.sendStatus(404);
-    res.end(data.bytes);
+    res.end(bytes);
   });
   app.get("/api/recreate/access", async (req, res) => {
     const plan = await walletPlan(req);
@@ -253,7 +314,7 @@ export function installRecreate(
         ",v.id",
       [["featured", "community"].includes(sort) ? sort : null],
     );
-    res.json(rows.map((r) => ({ ...r, url: "/recreate-media/" + r.id })));
+    res.json(rows.map((r) => ({ ...r, url: "/recreate-media/" + r.id,poster:"/recreate-poster/"+r.id })));
   });
   app.get("/api/recreate/library/:id/prompt", async(req,res)=>{
     requirePromptPro(await walletPlan(req));
@@ -428,7 +489,7 @@ export function installRecreate(
       await c.query(
         "update " +
           videos +
-          " set status=$2,media=case when $2='deleted' then null else media end where id=$1",
+          " set status=$2,media=case when $2='deleted' then null else media end,poster=case when $2='deleted' then null else poster end where id=$1",
         [key, status],
       );
     });
