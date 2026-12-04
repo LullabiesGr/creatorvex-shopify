@@ -90,6 +90,16 @@ export function inputFor(product, videoUrl, b, direction) {
     generate_audio: true,
   };
 }
+export function requirePromptPro(plan) {
+  if(plan?.available===false) throw problem(503,"Shopify plan verification is unavailable. Try again.");
+  if(plan?.pro!==true) throw problem(403,"CreatorVex Pro is required to view or edit Recreate prompts.");
+}
+export function recreateDirection(plan, original, override) {
+  if(override===undefined)return original;
+  requirePromptPro(plan);
+  if(typeof override!=="string"||override.length>2000)throw problem(400,"Creative direction must be 0–2000 characters.");
+  return override.trim();
+}
 export function installRecreate(
   app,
   { db, reserve, shopProfile, ownerProfile, walletPlan, liveProduct },
@@ -233,6 +243,21 @@ export function installRecreate(
       [["featured", "community"].includes(sort) ? sort : null],
     );
     res.json(rows.map((r) => ({ ...r, url: "/recreate-media/" + r.id })));
+  });
+  app.get("/api/recreate/library/:id/prompt", async(req,res)=>{
+    requirePromptPro(await walletPlan(req));
+    const {rows:[v]}=await db.query("select id,kind,status,shop,direction from "+videos+" where id=$1",[id(req.params.id)]);
+    if(!mayUse(v,req.shop))throw problem(404,"Reference unavailable.");
+    // Community videos share media, not their original private production prompts.
+    const direction=v.kind==="featured"?v.direction:"";
+    const prompt=inputFor({images:[]},"",{duration:10,resolution:"720p",aspectRatio:"9:16"},direction).prompt;
+    res.set("Cache-Control","private, no-store").json({direction,prompt,kind:"recreation_instructions"});
+  });
+  app.get("/api/recreate/jobs/:id/prompt",async(req,res)=>{
+    requirePromptPro(await walletPlan(req));
+    const {rows:[j]}=await db.query("select recreate_prompt from creatorvex.jobs where id=$1 and shop=$2 and model_id='recreate'",[id(req.params.id),req.shop]);
+    if(!j)throw problem(404,"Recreate video not found.");
+    res.set("Cache-Control","private, no-store").json({prompt:j.recreate_prompt??null});
   });
   app.post("/api/recreate/upload", raw, async (req, res) => {
     if (req.query.rights !== "yes")
@@ -438,7 +463,8 @@ export function installRecreate(
         process.env.SHOPIFY_APP_URL ||
           "https://creatorvex-shopify.onrender.com",
       );
-      const payload = inputFor(product, url.href, b, v.direction);
+      const direction=recreateDirection(plan,v.direction,b.direction);
+      const payload = inputFor(product, url.href, b, direction);
       await ensureAccount(c, req.shop, profile);
       await syncMonthlyCredits(c, req.shop, plan);
       const {
@@ -454,8 +480,8 @@ export function installRecreate(
       const {
         rows: [j],
       } = await c.query(
-        "insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution) values($1,$2,0,$3,'submitting','recreate',$4,$5,$6) returning id",
-        [req.shop, set.id, key, b.duration, b.aspectRatio, b.resolution],
+        "insert into creatorvex.jobs(shop,concept_set_id,concept_index,idempotency_key,status,model_id,duration,aspect_ratio,resolution,recreate_prompt) values($1,$2,0,$3,'submitting','recreate',$4,$5,$6,$7) returning id",
+        [req.shop, set.id, key, b.duration, b.aspectRatio, b.resolution,payload.prompt],
       );
       await debitCredits(c, req.shop, j.id, credits, {
         allowMonthly: plan.available !== false && plan.pro,
