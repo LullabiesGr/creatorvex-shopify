@@ -63,3 +63,16 @@ test("Provider payload includes exactly the approved photos and clip", () => {
   assert.deepEqual(r.video_urls, ["signed"]);
   assert.match(r.prompt, /Camera orbit/);
 });
+
+
+test("Recreate always includes family-friendly product advertising direction",()=>{
+ for(const direction of ["","Camera orbit"]){
+  const r=inputFor({images:["one"]},"signed",{duration:10,resolution:"720p",aspectRatio:"9:16"},direction);
+  assert.match(r.prompt,/family-friendly, non-sexualized commercial/);
+  assert.match(r.prompt,/product as the visual focus/);
+  assert.match(r.prompt,/neutral product demonstration/);
+  assert.match(r.prompt,/content requirements take priority over the reference and scene direction/);
+  if(direction)assert.ok(r.prompt.indexOf(direction)<r.prompt.indexOf("Create a family-friendly"));
+  assert.deepEqual(r.video_urls,["signed"]);assert.equal(r.duration,10);
+ }
+});
