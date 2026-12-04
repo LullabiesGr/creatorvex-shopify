@@ -47,12 +47,45 @@ const modelLabel=id=>models.find(m=>m.id===id)?.name||id||"Seedance 2.5";
 const active=new Set(["submitting","queued","in_progress"]);
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
 function notice(text="",error=false){$("notice").textContent=text;$("notice").className=error?"error":""}
+// Native Shopify feedback; notification failures must never change the outcome of an API request.
+function toast(message,isError=false){
+ if(!message)return;
+ try{const t=window.shopify?.toast;if(typeof t?.show==="function"){const result=t.show(message,{duration:isError?6000:3500,isError});if(result&&typeof result.catch==="function")result.catch(()=>{});return}}catch{}
+}
+function mutationFeedback(path,body){
+ if(!body)return null;
+ if(path==="showcase-settings")return "Settings saved";
+ if(/^(jobs|previews)\/[^/]+\/showcase$/.test(path))return body.action==="remove"?"Removed from showcase":"Showcase layout saved";
+ if(/^(jobs|previews)\/[^/]+\/publish$/.test(path))return "Media published";
+ if(/^creators\/[^/]+\/delete$/.test(path))return "AI creator deleted";
+ if(path==="billing/cancel")return "Subscription canceled";
+ if(path==="support/contact")return body.email?"Contact email saved":"Contact email removed";
+ if(path==="support"||path==="admin/support/thread")return body.action==="close"?"Conversation closed":"Message sent";
+ if(path==="admin/promos")return body.action==="toggle"?"Discount code updated":"Discount code created";
+ if(path==="admin/inspiration/import")return "Video added to inspiration";
+ if(path==="admin/inspiration")return ({edit:"Inspiration details saved",toggle:"Inspiration status updated",move:"Inspiration order saved",delete:"Inspiration removed"})[body.action]||"Inspiration updated";
+ if(/^recreate\/community\/[^/]+$/.test(path))return body.action==="withdraw"?"Community video withdrawn":"Video submitted for approval";
+ if(path==="admin/recreate/import")return "Reference published";
+ if(path==="admin/recreate/manage")return "Library updated";
+ return null;
+}
 async function api(path,body){
+ const feedback=mutationFeedback(path,body);
+ try{
   for(let i=0;i<30&&!window.shopify?.idToken;i++)await new Promise(r=>setTimeout(r,200));
   if(!window.shopify?.idToken)throw Error("Shopify App Bridge could not initialize. Open the app from Shopify Admin.");
   const token=await window.shopify.idToken();
   const r=await fetch("/api/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
-  const data=await r.json();if(!r.ok)throw Error(data.error||"Request failed");return data
+  const data=await r.json();if(!r.ok)throw Error(data.error||"Request failed");
+  if(feedback){
+   if(/^(jobs|previews)\/[^/]+\/publish$/.test(path)){
+    if(data.status==="published")toast("Media added to product gallery");
+    else if(data.status==="showcase_published")toast("Media published to showcase");
+    else if(data.error)toast(data.error,true);
+   }else if(!data.error){toast(feedback)}else{toast(data.error,true)}
+  }
+  return data
+ }catch(e){if(feedback)toast(e.message||"Action could not be completed",true);throw e}
 }
 function button(label,action,cls){const b=node("s-button",label,cls);b.setAttribute("variant",cls==="secondary"?"secondary":"primary");b.type="button";b.addEventListener("click",action);return b}
 function loading(text){const e=node("div",null,"progress");e.append(node("s-spinner"),node("p",text));return e}
@@ -403,7 +436,7 @@ async function poll(id,current){
  while(current===epoch){
   try{const job=await api("jobs/"+id);if(current!==epoch)return;
    if(active.has(job.status)){$("videoResult").replaceChildren(loading(job.status==="queued"?"Your video is queued…":"Your video is being generated…"))}
-   else{$("videoResult").replaceChildren(videoCard(job));await refreshCredits();return}
+   else{$("videoResult").replaceChildren(videoCard(job));if(job.status==="completed")toast("Your video is ready");else if(job.status==="failed")toast(job.error||"Video generation failed",true);await refreshCredits();return}
   }catch(e){if(current!==epoch)return;notice("Connection interrupted. Retrying status…",true)}
   await new Promise(r=>setTimeout(r,5000));
  }
@@ -627,7 +660,7 @@ async function createCreatorForm(root,onReady){
    while(root.isConnected&&active.has(row.status)){status.replaceChildren(loading(row.status==="queued"?"Your creator is queued…":"Generating and saving your creator…"));await new Promise(r=>setTimeout(r,5000));try{row=await api("creators/"+row.id)}catch{status.replaceChildren(loading("Connection interrupted. Checking again…"))}}
    if(!root.isConnected)return;
    await refreshCredits();payload=null;
-   if(row.status==="completed"){const img=node("img");img.src=row.image_url;img.alt=row.name;img.className="creator-reference";status.replaceChildren(img,node("p",row.name+" is ready. Saved to My Creators."));await onReady(row)}
+   if(row.status==="completed"){const img=node("img");img.src=row.image_url;img.alt=row.name;img.className="creator-reference";status.replaceChildren(img,node("p",row.name+" is ready. Saved to My Creators."));toast("AI creator saved");await onReady(row)}
    else{status.replaceChildren(node("s-banner",row.error_message||"Creator generation did not complete."));await onReady(null)}
    generate.textContent="Generate Creator — 1 credit";for(const f of formFields)f.disabled=false;
   }catch(e){status.replaceChildren(node("s-banner",e.message+(payload?" Retry will use the same request ID to avoid duplicate charges.":"")));generate.textContent=payload?"Retry same request":"Generate Creator — 1 credit"}
@@ -962,8 +995,8 @@ async function renderInspirationAdmin(root){
   const upload=node("button","Upload MP4","admin-primary");upload.type="submit";upload.disabled=data.videos.length>=data.maxVideos;
   form.append(field("Title",title),field("Category",category),field("MP4 video (up to 15 MiB)",file),upload,status);
   form.onsubmit=async e=>{e.preventDefault();const selected=file.files[0];if(!selected||!selected.size||selected.size>data.maxBytes){status.textContent="Choose an MP4 file up to 15 MiB.";return}upload.disabled=true;status.textContent="Uploading video…";
-   try{const token=await window.shopify.idToken();const q=new URLSearchParams({title:title.value.trim(),category:category.value});const response=await fetch("/api/admin/inspiration/upload?"+q,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"video/mp4"},body:selected});const r=await response.json();if(!response.ok)throw Error(r.error||"Upload failed.");if(alive())await renderInspirationAdmin(root)}
-   catch(e){status.textContent=e.message;upload.disabled=false}
+   try{const token=await window.shopify.idToken();const q=new URLSearchParams({title:title.value.trim(),category:category.value});const response=await fetch("/api/admin/inspiration/upload?"+q,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"video/mp4"},body:selected});const r=await response.json();if(!response.ok)throw Error(r.error||"Upload failed.");toast("Inspiration video uploaded");if(alive())await renderInspirationAdmin(root)}
+   catch(e){status.textContent=e.message;toast(e.message,true);upload.disabled=false}
   };
   const importRoot=node("div",null,"inspiration-import"),sourceList=node("div",null,"inspiration-source-list"),sourcePager=node("div",null,"library-pager"),searchForm=node("form",null,"library-search"),search=nativeInput("search","","Search your creations by product"),searchButton=node("button","Search","admin-secondary");searchButton.type="submit";search.maxLength=150;searchForm.append(search,searchButton);
   let sourceRev=0;
