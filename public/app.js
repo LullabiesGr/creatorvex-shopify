@@ -35,10 +35,12 @@ async function startCheckout(kind){
  try{
   const quote=await checkPromo(kind);
   const description=kind==="pro"?"CreatorVex Pro "+money(quote.amountCents)+"/month"+(quote.code?" for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" after eligible 7-day trial":quantity+" credits for "+money(quote.amountCents);
-  if(!confirm("Continue to Shopify to approve "+description+"?"))return;
-  status.textContent="Opening Shopify checkout…";$("billingNotice").textContent="Opening Shopify checkout…";
+  const freeRedemption=kind==="credits"&&quote.amountCents===0;
+  if(!confirm(freeRedemption?"Redeem "+quantity+" promotional credits for free?":"Continue to Shopify to approve "+description+"?"))return;
+  status.textContent=freeRedemption?"Redeeming credits…":"Opening Shopify checkout…";$("billingNotice").textContent=status.textContent;
   const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{}),promoCode:quote.code,expectedAmountCents:quote.amountCents});
   if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}
+  if(Number.isSafeInteger(result.freeCreditsGranted)&&result.freeCreditsGranted>0){const message=result.freeCreditsGranted+" credits added for free.";resetPromo(kind);promoFields(kind)[0].value="";await refreshCredits();status.textContent=message;$("billingNotice").textContent=message;toast(message);return}
   if(result.alreadyActive){status.textContent="Your Pro subscription is already active.";await openPlans();return}
   throw Error("Shopify did not return a checkout link. Refresh your billing status before retrying.");
  }catch(e){status.className="error";status.textContent=e.message;$("billingNotice").textContent=e.message;toast(e.message,true)}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
@@ -892,7 +894,7 @@ async function renderPromos(root){
   const r=await api("admin/promos");if(!root.isConnected)return;
   const form=node("form",null,"promo-form"),code=nativeInput("text","","WELCOME20"),kind=node("select"),percent=nativeInput("number",20),cycles=nativeInput("number",1),max=nativeInput("number"),expiry=nativeInput("datetime-local");
   for(const [v,t] of [["pro","Pro subscription"],["credits","Credit purchases"],["both","Both"]]){const o=node("option",t);o.value=v;kind.append(o)}
-  code.maxLength=32;code.required=true;percent.min=1;percent.max=90;cycles.min=1;cycles.max=12;max.min=1;max.max=100000;
+  code.maxLength=32;code.required=true;percent.min=1;percent.max=100;cycles.min=1;cycles.max=12;max.min=1;max.max=100000;
   const submit=node("button","Create code","admin-primary");submit.type="submit";const status=node("p");status.setAttribute("role","status");
   form.append(field("Code",code),field("Applies to",kind),field("Discount (%)",percent),field("Pro paid billing cycles",cycles),field("Maximum redemptions (optional)",max),field("Expiry (optional, local time)",expiry),submit,status);
   form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{await api("admin/promos",{code:code.value,kind:kind.value,percentOff:Number(percent.value),cycles:Number(cycles.value),maxUses:max.value?Number(max.value):null,expiresAt:expiry.value?new Date(expiry.value).toISOString():null});await renderPromos(root)}catch(e){status.textContent=e.message}finally{submit.disabled=false}};
