@@ -9,7 +9,7 @@ async function reconcileWith({stored=row,remote=charge,abandonPro=true,failRead=
  const changes=[];
  const db={query:async(sql,params)=>{if(sql.startsWith("select"))return {rows:[stored]};changes.push({sql,params});return {rowCount:1}}};
  const admin=async()=>{if(failRead)throw Error("network");return {node:remote}};
- const reconcile=new Function("db","admin","purchaseQuery","billingTest","PRO_PLAN","verifiedPurchase","reserve",reconcileCode+";return reconcile")(db,admin,"query",()=>false,"CreatorVex Pro",()=>false,()=>{throw Error("Unexpected wallet write")});
+ const reconcile=new Function("db","admin","purchaseQuery","billingMode","PRO_PLAN","verifiedPurchase","reserve",reconcileCode+";return reconcile")(db,admin,"query",()=>false,"CreatorVex Pro",()=>false,()=>{throw Error("Unexpected wallet write")});
  await reconcile({shop:row.shop},{abandonPro});return changes;
 }
 test("returning to billing releases only verified pending Pro approval, without deleting Shopify ID",async()=>{
@@ -31,6 +31,6 @@ test("new checkout excludes abandoned rows from blocking guard and resumes only 
  assert.ok(start.includes("status in ('creating','pending','unknown')"));
  assert.ok(start.includes("status='abandoned' and promo_code is not distinct from"));
  assert.ok(start.includes("resume.amount_cents===req.body.expectedAmountCents"));
- assert.ok(start.includes("await reconcile(req,{abandonPro:kind===\"pro\"})"));
+ assert.ok(start.includes("await reconcile(req,{abandonPro:kind===\"pro\",test})"));
  assert.ok(start.includes("(await currentPlan(req)).pro"));
 });
