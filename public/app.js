@@ -16,14 +16,14 @@ async function openPlans(){
 const money=c=>"$"+(c/100).toFixed(2);
 const promoFields=kind=>kind==="pro"?[$("proPromo"),$("proPromoStatus")]:[$("creditsPromo"),$("creditsPromoStatus")];
 let promoRevision={pro:0,credits:0};
-function resetPromo(kind){promoRevision[kind]++;const [,status]=promoFields(kind);status.textContent="";status.className="";if(kind==="credits"){const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · "+money(q*20);$("buyCredits").textContent="Buy "+q+" credits — "+money(q*20)}else $("upgradePlan").textContent="Start 7-day free trial"}
+function resetPromo(kind){promoRevision[kind]++;const [,status]=promoFields(kind);status.textContent="";status.className="";if(kind==="credits"){const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · "+money(q*20);$("buyCredits").textContent="Buy "+q+" credits — "+money(q*20)}else $("upgradePlan").textContent="Subscribe to Pro"}
 async function checkPromo(kind){
  const [field,status]=promoFields(kind),quantity=kind==="credits"?Number($("buyQuantity").value):0,code=String(field.value??"").trim(),revision=++promoRevision[kind];
  status.textContent="Checking price…";
  try{const quote=await api("billing/quote",{kind,quantity,promoCode:code});if(revision!==promoRevision[kind])throw Error("Price changed. Apply again.");
   status.className="promo-success";status.textContent=quote.code?(quote.percentOff+"% off · "+money(quote.amountCents)+(kind==="pro"?"/month for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" · code "+quote.code):"Standard price: "+money(quote.amountCents);
   if(kind==="credits"){$("creditQuote").textContent=quantity+" credits · "+money(quote.amountCents);$("buyCredits").textContent="Buy "+quantity+" credits — "+money(quote.amountCents)}
-  else $("upgradePlan").textContent=quote.code?"Start trial — then "+money(quote.amountCents)+"/month":"Start 7-day free trial";
+  else $("upgradePlan").textContent=quote.code?"Subscribe — "+money(quote.amountCents)+"/month":"Subscribe to Pro";
   return quote;
  }catch(e){if(revision===promoRevision[kind]){resetPromo(kind);status.className="error";status.textContent=e.message}throw e}
 }
@@ -34,7 +34,7 @@ async function startCheckout(kind){
  const [,status]=promoFields(kind);$("billingNotice").textContent="";status.textContent="Checking price…";
  try{
   const quote=await checkPromo(kind);
-  const description=kind==="pro"?"CreatorVex Pro "+money(quote.amountCents)+"/month"+(quote.code?" for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" after eligible 7-day trial":quantity+" credits for "+money(quote.amountCents);
+  const description=kind==="pro"?"CreatorVex Pro "+money(quote.amountCents)+"/month"+(quote.code?" for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":""):quantity+" credits for "+money(quote.amountCents);
   const freeRedemption=kind==="credits"&&quote.amountCents===0;
   if(!confirm(freeRedemption?"Redeem "+quantity+" promotional credits for free?":"Continue to Shopify to approve "+description+"?"))return;
   status.textContent=freeRedemption?"Redeeming credits…":"Opening Shopify checkout…";$("billingNotice").textContent=status.textContent;
@@ -387,7 +387,7 @@ async function openShowcase(job,card){
  const panel=node("section",null,"cvx-showcase-settings");panel.append(loading("Loading product showcase…"));card.append(panel);
  try{
   const state=await api("jobs/"+job.id+"/showcase");
-  if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month, 7-day Shopify trial.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
+  if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month through Shopify.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
   const select={value:(await api("showcase-settings")).layout,disabled:false};
   const info=node("p",state.count+" media item(s) in this product's showcase.");
   const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing.");
