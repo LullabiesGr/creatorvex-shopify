@@ -68,6 +68,7 @@ async function upload(path, file, meta) {
   });
   const data = await r.json();
   if (!r.ok) throw Error(data.error || "Upload failed.");
+  try { const toast = window.shopify?.toast; if (typeof toast?.show === "function") { const result = toast.show(path.startsWith("admin/") ? "Reference published" : "Reference video uploaded", {duration:3500}); if (result && typeof result.catch === "function") result.catch(()=>{}); } } catch {}
   return data;
 }
 export function studio(root, p, api, onJob, openPlans, changeProduct, initialReference = null) {
