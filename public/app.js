@@ -441,7 +441,7 @@ async function poll(id,current){
  while(current===epoch){
   try{const job=await api("jobs/"+id);if(current!==epoch)return;
    if(active.has(job.status)){$("videoResult").replaceChildren(loading(job.status==="queued"?"Your video is queued…":"Your video is being generated…"))}
-   else{$("videoResult").replaceChildren(videoCard(job));if(job.status==="completed")toast("Your video is ready");else if(job.status==="failed")toast(job.error||"Video generation failed",true);await refreshCredits();return}
+   else{$("videoResult").replaceChildren(videoCard(job));if(job.status==="completed")toast("Your video is ready");else if(["failed","nsfw","canceled"].includes(job.status))toast(job.error||"Video generation failed",true);await refreshCredits();return}
   }catch(e){if(current!==epoch)return;notice("Connection interrupted. Retrying status…",true)}
   await new Promise(r=>setTimeout(r,5000));
  }
@@ -488,7 +488,7 @@ async function history(){
      // Poll only visible-page unfinished jobs, at most three per tick.
      const batch=[...pending.values()].slice(0,3);for(const j of batch){pending.delete(j.id);pending.set(j.id,j)}
      const results=await Promise.allSettled(batch.map(j=>api("jobs/"+j.id)));if(!alive(rev))return;
-     for(let i=0;i<results.length;i++){const result=results[i];if(result.status!=="fulfilled")continue;const j=batch[i],updated={...j,...result.value};if(updated.status!==j.status||updated.video_url!==j.video_url||updated.error!==j.error){const replacement=videoCard(updated);cards.get(j.id)?.replaceWith(replacement);cards.set(j.id,replacement)}if(active.has(updated.status))pending.set(j.id,updated);else pending.delete(j.id)}
+     for(let i=0;i<results.length;i++){const result=results[i];if(result.status!=="fulfilled")continue;const j=batch[i],updated={...j,...result.value};if(updated.status!==j.status||updated.video_url!==j.video_url||updated.error!==j.error){const replacement=videoCard(updated);cards.get(j.id)?.replaceWith(replacement);cards.set(j.id,replacement)}if(active.has(updated.status))pending.set(j.id,updated);else{pending.delete(j.id);void refreshCredits()}}
      if(pending.size)historyTimer=setTimeout(pollVisible,10000);
     }
     if(pending.size)void pollVisible()
