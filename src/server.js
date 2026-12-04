@@ -191,11 +191,17 @@ async function requirePro(req){
  await offlineToken(req.shop,req);entitlementCache.delete(req.shop);
 }
 const purchaseQuery="query($id:ID!){node(id:$id){... on AppPurchaseOneTime{id name status test price{amount currencyCode}} ... on AppSubscription{id name status test}}}";
-async function reconcile(req){
- const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','active') and charge_id is not null order by created_at limit 50",[req.shop,billingTest()]);
+async function reconcile(req,{abandonPro=false}={}){
+ const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','abandoned','active') and charge_id is not null order by case when status='pending' then 0 when status='abandoned' then 1 else 2 end,created_at desc limit 50",[req.shop,billingTest()]);
  for(const row of rows){
   let charge;try{charge=(await admin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
-  if(!charge)continue;
+  if(!charge||charge.id!==row.charge_id||charge.test!==row.test)continue;
+  // Returning to billing abandons the local approval attempt, not the Shopify subscription.
+  // Keep the charge ID and encrypted link so late approvals remain reconcilable and the same offer can be resumed.
+  if(abandonPro&&row.kind==="pro"&&row.status==="pending"&&charge.name===PRO_PLAN&&charge.status==="PENDING"){
+   await db.query("update creatorvex.billing_checkouts set status='abandoned',updated_at=now() where id=$1 and shop=$2 and status='pending'",[row.id,req.shop]);
+   continue;
+  }
   if(row.kind==="credits"&&verifiedPurchase(row,charge)){
    // One transaction: only a single successful pending->credited transition increments the wallet.
    await reserve(req.shop,async c=>{
@@ -203,10 +209,10 @@ async function reconcile(req){
     if(claim.rowCount)await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",[req.shop,claim.rows[0].credits]);
    });
   }else if(row.kind==="pro"&&charge.status==="ACTIVE"&&charge.name===PRO_PLAN&&charge.test===row.test){
-   await db.query("update creatorvex.billing_checkouts set status='active',confirmation_ciphertext=null,updated_at=now() where id=$1 and status='pending'",[row.id]);
+   await db.query("update creatorvex.billing_checkouts set status='active',confirmation_ciphertext=null,updated_at=now() where id=$1 and status in ('pending','abandoned')",[row.id]);
   }else{
    const terminal={DECLINED:"declined",EXPIRED:"expired",CANCELLED:"canceled"}[charge.status];
-   if(terminal)await db.query("update creatorvex.billing_checkouts set status=$2,confirmation_ciphertext=null,updated_at=now() where id=$1 and status in ('pending','active')",[row.id,terminal]);
+   if(terminal)await db.query("update creatorvex.billing_checkouts set status=$2,confirmation_ciphertext=null,updated_at=now() where id=$1 and status in ('pending','abandoned','active')",[row.id,terminal]);
   }
  }
 }
@@ -221,7 +227,7 @@ app.get("/billing/return",(req,res)=>{
  res.redirect(303,"https://"+shop+"/admin/apps/"+key+"?billing=return");
 });
 app.get("/api/billing",async(req,res)=>{
- const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
+ const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req,{abandonPro:true});
  const state=await currentPlan(req);if(state.pro){try{await offlineToken(req.shop,req)}catch{state.storefrontUnavailable=true}}
  entitlementCache.delete(req.shop);
  await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));
@@ -233,13 +239,21 @@ app.post("/api/billing/start",async(req,res)=>{
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
  const test=billingTest();
  if(test){const {shop}=await admin(req,"query { shop { plan { partnerDevelopment } } }",{});if(shop?.plan?.partnerDevelopment!==true)throw fail(503,"Billing is in development test mode. Real charges are disabled.")}
- await reconcile(req);
+ await reconcile(req,{abandonPro:kind==="pro"});
  if(kind==="pro"&&(await currentPlan(req)).pro)return res.json({alreadyActive:true});
  const checkout=await billingLock(req.shop,async c=>{
   const {rows:[pending]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind=$2 and test=$3 and status in ('creating','pending','unknown') order by created_at desc limit 1",[req.shop,kind,test]);
   if(pending){
    if(pending.status==="pending"&&pending.confirmation_ciphertext&&pending.promo_code===code&&pending.credits===credits&&(req.body.expectedAmountCents===undefined||pending.amount_cents===req.body.expectedAmountCents))return {confirmationUrl:checkoutUrl(decrypt(pending.confirmation_ciphertext,req.shop,billingSecret()))};
    throw fail(409,"An earlier checkout is unresolved. Finish or decline it in Shopify and refresh; contact support if it cannot be found.");
+  }
+  if(kind==="pro"){
+   const {rows:[resume]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind='pro' and test=$2 and status='abandoned' and promo_code is not distinct from $3::text and confirmation_ciphertext is not null order by created_at desc limit 1",[req.shop,test,code]);
+   if(resume&&(req.body.expectedAmountCents===undefined||resume.amount_cents===req.body.expectedAmountCents)){
+    const url=checkoutUrl(decrypt(resume.confirmation_ciphertext,req.shop,billingSecret()));
+    await c.query("update creatorvex.billing_checkouts set status='pending',updated_at=now() where id=$1 and shop=$2 and status='abandoned'",[resume.id,req.shop]);
+    return {confirmationUrl:url};
+   }
   }
   const quote=await quotePromo(c,req.shop,kind,credits,code,{lock:true,test}),amount=quote.amountCents;
   if(req.body.expectedAmountCents!==undefined&&req.body.expectedAmountCents!==amount||code&&req.body.expectedAmountCents!==amount)throw fail(409,"Price changed. Apply the discount again before checkout.");
