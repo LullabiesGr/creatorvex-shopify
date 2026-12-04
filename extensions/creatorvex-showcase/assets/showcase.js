@@ -38,8 +38,8 @@
  }
  function init(root){
   if(root.dataset.cvxReady)return;
-  const track=root.querySelector(".cvx-track"),dialog=root.querySelector("dialog"),video=dialog.querySelector("video"),items=[...root.querySelectorAll("[data-cvx-open]")];
-  if(!items.length||typeof dialog.showModal!=="function")return;
+  const track=root.querySelector(".cvx-track"),dialog=root.querySelector("dialog"),video=dialog?.querySelector("video"),items=[...root.querySelectorAll("[data-cvx-open]")];
+  if(!track||!video||!items.length||typeof dialog?.showModal!=="function")return;
   root.dataset.cvxReady="1";
   let current=0,opener=null;const still=dialog.querySelector("[data-cvx-image]"),analytics=tracker(root,video,items);
   const previous=dialog.querySelector("[data-cvx-dialog-prev]"),next=dialog.querySelector("[data-cvx-dialog-next]");
@@ -89,21 +89,59 @@
    document.addEventListener("shopify:section:unload",e=>{if(e.target.contains(root)){observer.disconnect();for(const p of previews.values())p.pause();document.removeEventListener("visibilitychange",syncPlayback)}});
   }
  }
- let entitlement=null;
- function checkAccess(){
-  if(!entitlement)entitlement=fetch("/apps/creatorvex/showcase-access",{credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>r.ok?r.json():null).then(x=>x?.pro===true).catch(()=>false);
-  return entitlement;
+ const entitlement=new Map();
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ function checkAccess(productId=""){
+  const key=String(productId),cached=entitlement.get(key);
+  if(cached&&cached.until>Date.now())return cached.promise;
+  const entry={until:Date.now()+60000,promise:null};
+  entry.promise=(async()=>{
+   const base=window.Shopify?.routes?.root||"/";
+   const url=base.replace(/\/$/,"")+"/apps/creatorvex/showcase-access"+(key?"?productId="+encodeURIComponent(key):"");
+   for(let attempt=0;attempt<3;attempt++){
+    try{
+     const r=await fetch(url,{credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(15000)});
+     if(r.ok){const data=await r.json();if(typeof data?.pro==="boolean"){entry.until=Date.now()+20000;return data}}
+     if(r.status===401||r.status===403||r.status===404)break;
+    }catch{}
+    if(attempt<2)await sleep(2000*(attempt+1));
+   }
+   if(entitlement.get(key)===entry)entitlement.delete(key);
+   return null;
+  })();
+  entitlement.set(key,entry);return entry.promise;
+ }
+ function cdnUrl(value){try{const u=new URL(value);return u.protocol==="https:"&&u.hostname==="cdn.shopify.com"&&!u.username&&!u.password&&!u.port?u.href:null}catch{return null}}
+ function renderFallback(root,config){
+  const track=root.querySelector(".cvx-track");if(!track||!config)return;
+  if(!root.dataset.cvxLayoutOverride&&["carousel","grid","featured","stories"].includes(config.layout))root.dataset.layout=config.layout;
+  const media=[...(Array.isArray(config.videos)?config.videos:[]).map(v=>({v,kind:"video"})),...(Array.isArray(config.images)?config.images:[]).map(v=>({v,kind:"image"}))].slice(0,12);
+  for(const {v,kind} of media){
+   const url=cdnUrl(v?.url);
+   if(!url||!(kind==="video"?/^gid:\/\/shopify\/Video\/\d+$/:/^gid:\/\/shopify\/MediaImage\/\d+$/).test(v?.id||""))continue;
+   const wrap=document.createElement("div");wrap.className="cvx-item";wrap.setAttribute("role","listitem");
+   const button=document.createElement("button");button.type="button";button.className="cvx-preview";button.dataset.cvxOpen="";button.dataset.fileId=v.id;button.dataset[kind]=url;button.dataset.title=String(v.title||"Product media");button.setAttribute("aria-label",(kind==="video"?"Play video: ":"View image: ")+button.dataset.title);
+   const poster=kind==="image"?url:cdnUrl(v.poster);
+   if(poster){const img=document.createElement("img");img.src=poster;img.loading="lazy";img.width=240;img.height=320;img.alt=kind==="image"?button.dataset.title:"";button.append(img)}
+   else{const label=document.createElement("span");label.className="cvx-disclosure";label.textContent="Play video";button.append(label)}
+   wrap.append(button);track.append(wrap);
+  }
  }
  async function scan(){
   const roots=[...document.querySelectorAll("[data-cvx-showcase]")];if(!roots.length)return;
-  const allowed=await checkAccess();
-  for(const root of roots){
-   if(!root.isConnected)continue;
-   if(!allowed){root.hidden=true;continue}
-   root.querySelectorAll("[data-cvx-src]").forEach(img=>{if(!img.src)img.src=img.dataset.cvxSrc});
-   root.hidden=false;init(root);
-  }
-  document.querySelectorAll("[data-cvx-plan-note]").forEach(n=>{n.hidden=allowed});
+  await Promise.all(roots.map(async root=>{
+   const hadMedia=Boolean(root.querySelector("[data-cvx-open]"));
+   const result=await checkAccess(hadMedia?"":root.dataset.productId||"");
+   if(!root.isConnected)return;
+   const related=selector=>[...document.querySelectorAll(selector)].find(el=>el.dataset.cvxBlock===root.dataset.cvxBlock);
+   const note=related("[data-cvx-plan-note]"),demo=related("[data-cvx-demo]");
+   if(result?.pro!==true){root.hidden=true;if(note){note.hidden=false;note.textContent=result===null?"CreatorVex access could not be verified. Reload the preview or reopen the app.":"CreatorVex Pro is required to show published media."}return}
+   if(!hadMedia&&!root.querySelector("[data-cvx-open]"))renderFallback(root,result.showcase);
+   const hasMedia=Boolean(root.querySelector("[data-cvx-open]"));if(note)note.hidden=true;
+   if(!hasMedia){root.hidden=true;return}
+   root.querySelectorAll("[data-cvx-src]").forEach(img=>{if(!img.getAttribute("src"))img.src=img.dataset.cvxSrc});
+   if(demo)demo.hidden=true;root.hidden=false;init(root);
+  }));
  }
  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",scan,{once:true});else scan();
  document.addEventListener("shopify:section:load",scan);
