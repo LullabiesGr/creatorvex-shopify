@@ -17,6 +17,8 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
     "monthly_credits",
     "pro_80_credits",
     "recreate",
+    "recreate_prompts",
+    "pro_credit_grants_test_mode",
   ])
     await db.exec(
       await readFile(
@@ -151,12 +153,18 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   await gen(a, { expectedCredits: 1 }, 409);
   assert.deepEqual(await request(a,"/api/recreate/access"),{pro:false,available:true});
   await gen(a,{pro:true},403);
+  await request(a,lib+"/"+v.id+"/prompt",undefined,403);
   plan = {pro:false,available:false};
   await gen(a,{},503);
   assert.equal(calls,0);
   plan = {pro:true};
-  const job = await gen(a);
-  await gen(a, {}, 200);
+  const prompt = await request(a,lib+"/"+v.id+"/prompt");
+  assert.match(prompt.prompt,/secret camera note/);assert.equal(prompt.kind,"recreation_instructions");
+  const job = await gen(a,{direction:"New creative direction"});
+  const saved=await request(a,"/api/recreate/jobs/"+job.id+"/prompt");
+  assert.match(saved.prompt,/New creative direction/);assert.doesNotMatch(saved.prompt,/secret camera note/);
+  await request(b,"/api/recreate/jobs/"+job.id+"/prompt",undefined,404);
+  await gen(a, {direction:"New creative direction"}, 200);
   assert.equal(calls, 1);
   await gen(a, { idempotencyKey: randomUUID() });
   await gen(b, { idempotencyKey: randomUUID() });
@@ -179,6 +187,7 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
     bytes,
     201,
   );
+  await request(b,lib+"/"+privateVideo.id+"/prompt",undefined,404);
   await gen(
     b,
     { referenceId: privateVideo.id, idempotencyKey: randomUUID() },
@@ -220,6 +229,7 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   assert.equal((await request(a, lib + "?filter=community")).length, 1);
   plan = {pro:false};
   const [shared] = await request(b,lib+"?filter=community");
+  await request(a,"/api/recreate/jobs/"+job.id+"/prompt",undefined,403);
   const callsBefore = calls;
   await gen(b,{referenceId:shared.id,idempotencyKey:randomUUID()},403);
   assert.equal(calls,callsBefore);
