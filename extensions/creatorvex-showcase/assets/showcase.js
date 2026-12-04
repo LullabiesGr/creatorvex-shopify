@@ -1,4 +1,5 @@
 (()=>{
+ if(window.__creatorvexShowcaseBooted)return;window.__creatorvexShowcaseBooted=true;
  // Only explicit dialog plays, with Shopify analytics consent; no cookie or persistent visitor ID.
  function tracker(root,video,items){
   let play=null,queue=Promise.resolve(),timer=null;
@@ -96,8 +97,7 @@
   if(cached&&cached.until>Date.now())return cached.promise;
   const entry={until:Date.now()+60000,promise:null};
   entry.promise=(async()=>{
-   const base=window.Shopify?.routes?.root||"/";
-   const url=base.replace(/\/$/,"")+"/apps/creatorvex/showcase-access"+(key?"?productId="+encodeURIComponent(key):"");
+   const url="/apps/creatorvex/showcase-access"+(key?"?productId="+encodeURIComponent(key):"");
    for(let attempt=0;attempt<3;attempt++){
     try{
      const r=await fetch(url,{credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(15000)});
