@@ -8,7 +8,7 @@ import {
   mediaPath,
   validSignature,
 } from "../src/recreate-media.js";
-import { mayUse, inputFor, requirePromptPro, recreateDirection } from "../src/recreate.js";
+import { mayUse, inputFor, requirePromptPro, recreateDirection, originalVideoPrompt, sharedVideoPrompt } from "../src/recreate.js";
 test("Recreate prices round up and reject unknown settings", () => {
   assert.deepEqual(
     ["480p", "720p", "1080p"].map((r) => price(10, r)),
@@ -88,4 +88,12 @@ test("Recreate prompt access fails closed and creative overrides require Pro",()
  assert.equal(recreateDirection(pro,"default"," new shot "),"new shot");
  const edited=inputFor({images:["one"]},"signed",{duration:5,resolution:"480p",aspectRatio:"9:16"},recreateDirection(pro,"default"," new shot "));
  assert.match(edited.prompt,/new shot/);assert.match(edited.prompt,/family-friendly/);assert.doesNotMatch(edited.prompt,/default/);
+});
+
+
+test("Shared prompts use the original generation text for all modes and require explicit consent",()=>{
+ const recreate={recreate_prompt:"exact recreate",prompt:"other"};const normal={prompt:"exact UGC prompt"};
+ assert.equal(originalVideoPrompt(recreate),"exact recreate");assert.equal(originalVideoPrompt(normal),"exact UGC prompt");assert.equal(originalVideoPrompt({prompt:" "}),null);
+ for(const job of [recreate,normal]){assert.throws(()=>sharedVideoPrompt(job,false),{statusCode:400});assert.throws(()=>sharedVideoPrompt(job,undefined),{statusCode:400});assert.equal(sharedVideoPrompt(job,true),originalVideoPrompt(job));}
+ assert.equal(sharedVideoPrompt({},false),null);
 });

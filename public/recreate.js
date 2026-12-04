@@ -78,7 +78,7 @@ function promptPanel(api,path,status,{edit=false,onEdit}={}){
     const r=await api(path);
     if(!root.isConnected)return;
     if(!r.prompt){content.append(el("p","Original prompt was not recorded for this older video."));return;}
-    const title=el("strong",r.kind==="recreation_instructions"?"Default recreation prompt · not the original source prompt":"Prompt used for this generation");
+    const title=el("strong",r.kind==="original_shared_prompt"?"Original prompt · shared by the creator":r.kind==="recreation_instructions"?"Default recreation prompt · not the original source prompt":"Prompt used for this generation");
     const text=el("pre",r.prompt);text.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;margin:0";
     const copy=action("Copy prompt",async()=>{await navigator.clipboard.writeText(r.prompt);status.textContent="Prompt copied."},status,true);
     content.append(title,text,copy);
@@ -86,7 +86,8 @@ function promptPanel(api,path,status,{edit=false,onEdit}={}){
       const area=el("textarea");area.value=r.direction||"";area.maxLength=2000;area.rows=4;
       area.style.cssText="width:100%;box-sizing:border-box;resize:vertical";
       area.addEventListener("input",()=>onEdit(area.value));
-      content.append(field("Edit creative direction (optional)",area),el("small","Product fidelity and content safety instructions remain mandatory."));
+      if(r.kind==="original_shared_prompt")content.append(action("Use original prompt as base",()=>{if(r.prompt.length>2000)throw Error("Original prompt exceeds 2000 characters. Copy and shorten it before editing.");area.value=r.prompt;onEdit(area.value);},status,true));
+      content.append(field("Edit creative direction (optional)",area),el("small","Adapt original product names and details to your own product. Product fidelity and content safety instructions remain mandatory."));
     }
   },status,true);
   root.append(show,content);return root;
@@ -360,13 +361,16 @@ export function community(card, job, api) {
     }
     const join = action(
       r.rewarded ? "Republish video" : "Publish & Earn Credits",
-      () => {
+      async () => {
         const title = input(
             "text",
             job.concept_title || job.product_title || "Product video",
           ),
           category = input("text", "Advertising"),
-          consent = input("checkbox");
+          consent = input("checkbox"), promptConsent=input("checkbox");
+        const preview=r.hasPrompt?await api(url+"/prompt"):null;
+        if(r.hasPrompt&&!preview?.prompt)throw Error("Original prompt could not be loaded. Try again.");
+        const promptText=el("pre",preview?.prompt||"");promptText.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit;font-size:13px";
         box.replaceChildren(
           field("Title", title),
           field("Category", category),
@@ -374,15 +378,18 @@ export function community(card, job, api) {
             "I allow other CreatorVex users to view this video and use it as a creative reference.",
             consent,
           ),
+          ...(preview?.prompt?[el("strong","Original production prompt"),promptText,field("I allow Pro subscribers to view, copy and adapt this exact prompt. I have reviewed it and removed any sensitive information from my source material.",promptConsent)]:[el("small","No original prompt was recorded for this video.")]),
           action(
             "Submit for approval · " + r.reward + " credits",
             async () => {
               if (!consent.checked)
                 throw Error("Explicit consent is required.");
+              if(preview?.prompt&&!promptConsent.checked)throw Error("Consent to sharing the original prompt is required.");
               await api(url, {
                 title: title.value,
                 category: category.value,
                 consent: true,
+                promptConsent:promptConsent.checked,
               });
               await render();
             },

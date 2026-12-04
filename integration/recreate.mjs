@@ -18,6 +18,7 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
     "pro_80_credits",
     "recreate",
     "recreate_prompts",
+    "community_shared_prompts",
     "pro_credit_grants_test_mode",
   ])
     await db.exec(
@@ -202,15 +203,19 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
     200,
   );
   const publication = "/api/recreate/community/" + job.id,
-    submission = { title: "Community", category: "Beauty", consent: true };
+    submission = { title: "Community", category: "Beauty", consent: true, promptConsent:true };
   await request(b, publication, undefined, 404);
   await request(a, publication, { ...submission, consent: false }, 400);
+  await request(a, publication, { ...submission, promptConsent: false }, 400);
+  assert.match((await request(a,publication+"/prompt")).prompt,/New creative direction/);
+  await request(b,publication+"/prompt",undefined,404);
   await request(a, publication, submission, 201);
   await request(a, publication, submission, 409);
   const pending = (await request(owner, admin)).find(
     (r) => r.status === "pending",
   );
   assert.equal(pending.reward, 5);
+  await request(b,lib+"/"+pending.id+"/prompt",undefined,404);
   assert.equal(
     (await originalFetch(base + "/recreate-media/" + pending.id)).status,
     404,
@@ -218,8 +223,12 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   const approve = () =>
     request(owner, admin + "/manage", { action: "approve", id: pending.id });
   await Promise.all([approve(), approve()]);
+  const sharedPrompt=await request(b,lib+"/"+pending.id+"/prompt");
+  assert.equal(sharedPrompt.kind,"original_shared_prompt");assert.equal(sharedPrompt.prompt,saved.prompt);
+  assert.ok(!JSON.stringify(await request(b,lib+"?filter=community")).includes("New creative direction"));
   assert.equal(await balance(a), 425);
   await request(a, publication, { action: "withdraw" });
+  await request(b,lib+"/"+pending.id+"/prompt",undefined,404);
   assert.equal((await request(a, lib + "?filter=community")).length, 0);
   await request(a, publication, submission);
   await approve();
@@ -229,6 +238,7 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
   assert.equal((await request(a, lib + "?filter=community")).length, 1);
   plan = {pro:false};
   const [shared] = await request(b,lib+"?filter=community");
+  await request(b,lib+"/"+shared.id+"/prompt",undefined,403);
   await request(a,"/api/recreate/jobs/"+job.id+"/prompt",undefined,403);
   const callsBefore = calls;
   await gen(b,{referenceId:shared.id,idempotencyKey:randomUUID()},403);
