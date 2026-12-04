@@ -10,7 +10,7 @@ import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,a
 import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
 import {persistVideoState,recoverVideoRefunds,rejectedVideo} from "./video-state.js";
-import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
+import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount,publicShowcase} from "./showcase.js";
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
 import {installRecreate} from "./recreate.js";
 import {installInspiration} from "./inspiration.js";
@@ -80,9 +80,17 @@ app.get("/proxy/showcase-access",async(req,res)=>{
  if(!shop){console.warn("Showcase access: invalid proxy signature");return res.status(401).json({pro:false})}
  const {rows:[account]}=await db.query("select shopify_id from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);
  if(!account)return res.json({pro:false});
+ const productId=req.query.productId;
+ if(productId!==undefined&&(typeof productId!=="string"||!/^\d{1,24}$/.test(productId)))return res.status(400).json({pro:false});
  const hit=entitlementCache.get(shop);
- if(hit&&hit.until>Date.now())return res.json({pro:hit.pro});
- try{const token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});const pro=Boolean(activePro(data,{allowTest:billingTest(data)}));cacheEntitlement(shop,pro);if(!pro)console.info("Showcase access: no active eligible Pro subscription");res.json({pro})}catch(e){console.warn("Showcase access: verification unavailable",e.statusCode||e.httpStatus||"unknown");res.set("Retry-After","5").status(503).json({pro:false,available:false})}
+ try{
+  let token,pro;
+  if(hit&&hit.until>Date.now())pro=hit.pro;
+  else{token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});pro=Boolean(activePro(data,{allowTest:billingTest(data)}));cacheEntitlement(shop,pro);}
+  if(!pro){console.info("Showcase access: no active eligible Pro subscription");return res.json({pro:false})}
+  if(productId!==undefined){token=token||await offlineToken(shop);const showcase=await publicShowcase((q,v)=>graphqlWithToken(shop,token,q,v),productId);return res.json({pro:true,showcase})}
+  res.json({pro:true});
+ }catch(e){console.warn("Showcase access: verification unavailable",e.statusCode||e.httpStatus||"unknown");res.set("Retry-After","5").status(503).json({pro:false,available:false})}
 });
 app.use("/api",(req,res,next)=>{
   try{
