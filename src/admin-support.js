@@ -33,14 +33,14 @@ export async function quotePromo(c,shop,kind,quantity,code,{lock=false,test=fals
  if(p.max_uses!==null&&usage.total>=p.max_uses)throw fail(409,"Discount code has reached its redemption limit.");
  return discountQuote(kind,quantity,p)
 }
-export function installAdminSupport(app,{db,reserve,shopProfile,billingTest}){
+export function installAdminSupport(app,{db,reserve,shopProfile,billingMode}){
  async function owner(req){if(req.shop!==OWNER_SHOP)throw fail(403,"Owner access required.");if(!isOwner(req.shop,await shopProfile(req)))throw fail(403,"Owner access required.")}
  async function account(req){const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile))}
  app.get("/api/admin/access",async(req,res)=>{res.json({admin:req.shop===OWNER_SHOP&&isOwner(req.shop,await shopProfile(req))})});
  app.get("/api/admin/promos",async(req,res)=>{await owner(req);const {rows}=await db.query("select p.*, (select count(*)::int from creatorvex.billing_checkouts b where b.promo_code=p.code and not b.test and b.status in "+counted+") as reserved_or_used,(select count(*)::int from creatorvex.billing_checkouts b where b.promo_code=p.code and not b.test and b.status in ('active','credited','canceled')) as redeemed from creatorvex.billing_promos p order by p.created_at desc limit 500");res.json({promos:rows})});
  app.post("/api/admin/promos",async(req,res)=>{await owner(req);const b=req.body||{};if(b.action==="toggle"){const code=normalizePromo(b.code);if(!code||typeof b.active!=="boolean")throw fail(400,"Invalid promotion.");const result=await db.query("update creatorvex.billing_promos set active=$2 where code=$1 returning code",[code,b.active]);if(!result.rowCount)throw fail(404,"Code not found.");return res.json({ok:true})}
  const p=promoInput(b);const result=await db.query("insert into creatorvex.billing_promos(code,kind,percent_off,cycles,max_uses,expires_at) values($1,$2,$3,$4,$5,$6) on conflict do nothing returning code",[p.code,p.kind,p.percent,p.cycles,p.max,p.expires]);if(!result.rowCount)throw fail(409,"This code already exists. Pause it or create a new code.");res.json({ok:true})});
- app.post("/api/billing/quote",async(req,res)=>{const b=req.body||{},code=normalizePromo(b.promoCode);res.json(await quotePromo(db,req.shop,b.kind,b.quantity,code,{test:billingTest()}))});
+ app.post("/api/billing/quote",async(req,res)=>{const b=req.body||{},code=normalizePromo(b.promoCode);res.json(await quotePromo(db,req.shop,b.kind,b.quantity,code,{test:await billingMode(req)}))});
  const shopPattern=/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
  const selectedShop=req=>{const shop=req.query.shop??req.body?.shop;if(typeof shop!=="string"||!shopPattern.test(shop))throw fail(400,"Choose a store.");return shop};
  async function readThread(shop,role){
