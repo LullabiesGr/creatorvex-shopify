@@ -12,13 +12,13 @@ export function normalizeContactEmail(value){
 }
 export function normalizePromo(value){if(value==null||value==="")return null;if(typeof value!=="string")throw fail(400,"Invalid discount code.");const code=value.trim().toUpperCase();if(!code)return null;if(!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code))throw fail(400,"Invalid discount code.");return code}
 export function promoInput(b){const code=normalizePromo(b?.code),kind=b?.kind,percent=b?.percentOff,cycles=b?.cycles??1,max=b?.maxUses??null;
- if(!code||!["pro","credits","both"].includes(kind)||!Number.isInteger(percent)||percent<1||percent>90||!Number.isInteger(cycles)||cycles<1||cycles>12||max!==null&&(!Number.isInteger(max)||max<1||max>100000))throw fail(400,"Invalid promotion settings.");
+ if(!code||!["pro","credits","both"].includes(kind)||!Number.isInteger(percent)||percent<1||percent>100||!Number.isInteger(cycles)||cycles<1||cycles>12||max!==null&&(!Number.isInteger(max)||max<1||max>100000))throw fail(400,"Invalid promotion settings.");
  const expires=b.expiresAt==null||b.expiresAt===""?null:new Date(b.expiresAt);if(expires&&(!Number.isFinite(expires.getTime())||expires<=new Date()))throw fail(400,"Choose a future expiry date.");
  return {code,kind,percent,cycles,max,expires:expires?.toISOString()||null}
 }
 export function baseQuote(kind,quantity){if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");return kind==="pro"?PRO_PRICE_CENTS:checkoutPrice(quantity)}
 export function discountQuote(kind,quantity,promo=null){const base=baseQuote(kind,quantity),discount=promo?Math.round(base*promo.percent_off/100):0;return {kind,baseCents:base,amountCents:base-discount,discountCents:discount,code:promo?.code||null,cycles:promo&&kind==="pro"?promo.cycles:0,percentOff:promo?.percent_off||0}}
-export function recurringPricing(quote){return {interval:"EVERY_30_DAYS",price:{amount:(PRO_PRICE_CENTS/100).toFixed(2),currencyCode:"USD"},...(quote.discountCents?{discount:{durationLimitInIntervals:quote.cycles,value:{amount:(quote.discountCents/100).toFixed(2)}}}:{})}}
+export function recurringPricing(quote){return {interval:"EVERY_30_DAYS",price:{amount:(PRO_PRICE_CENTS/100).toFixed(2),currencyCode:"USD"},...(quote.discountCents?{discount:{durationLimitInIntervals:quote.cycles,value:quote.amountCents===0?{percentage:1}:{amount:(quote.discountCents/100).toFixed(2)}}}:{})}}
 const counted="('creating','pending','unknown','active','credited','canceled')";
 export async function quotePromo(c,shop,kind,quantity,code,{lock=false,test=false}={}){
  const base=baseQuote(kind,quantity);if(!code)return discountQuote(kind,quantity);
