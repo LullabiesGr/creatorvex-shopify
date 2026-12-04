@@ -30,6 +30,7 @@ const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY"
 for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
 const db=new Pool({connectionString:process.env.DATABASE_URL,max:8});
 const entitlementCache=new Map();
+function cacheEntitlement(shop,pro){if(entitlementCache.size>2000)entitlementCache.clear();entitlementCache.set(shop,{pro,until:Date.now()+30000})}
 const shopPattern=/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const limit=(name,fallback)=>{const n=Number(process.env[name]||fallback);return Number.isSafeInteger(n)&&n>0?n:fallback};
@@ -76,12 +77,12 @@ app.get(["/","/studio","/creators","/creations","/public-library","/settings","/
 // Public storefront access is bound to Shopify's signed app-proxy request.
 app.get("/proxy/showcase-access",async(req,res)=>{
  const shop=proxyShop(req.originalUrl,process.env.SHOPIFY_API_SECRET.trim());
- if(!shop)return res.status(401).json({pro:false});
+ if(!shop){console.warn("Showcase access: invalid proxy signature");return res.status(401).json({pro:false})}
  const {rows:[account]}=await db.query("select shopify_id from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);
  if(!account)return res.json({pro:false});
  const hit=entitlementCache.get(shop);
  if(hit&&hit.until>Date.now())return res.json({pro:hit.pro});
- try{const token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});const pro=Boolean(activePro(data,{allowTest:billingTest(data)}));if(entitlementCache.size>2000)entitlementCache.clear();entitlementCache.set(shop,{pro,until:Date.now()+30000});res.json({pro})}catch{res.json({pro:false})}
+ try{const token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});const pro=Boolean(activePro(data,{allowTest:billingTest(data)}));cacheEntitlement(shop,pro);if(!pro)console.info("Showcase access: no active eligible Pro subscription");res.json({pro})}catch(e){console.warn("Showcase access: verification unavailable",e.statusCode||e.httpStatus||"unknown");res.set("Retry-After","5").status(503).json({pro:false,available:false})}
 });
 app.use("/api",(req,res,next)=>{
   try{
@@ -110,7 +111,7 @@ async function admin(req,query,variables){
 }
 async function graphqlWithToken(shop,access_token,query,variables){
   const r=await jsonRequest("https://"+shop+"/admin/api/"+(process.env.SHOPIFY_API_VERSION||"2026-10")+"/graphql.json",{method:"POST",headers:{"Content-Type":"application/json","X-Shopify-Access-Token":access_token},body:JSON.stringify({query,variables})},10000);
-  if(r.errors?.length||!r.data)throw new Error("Shopify product query failed");
+  if(r.errors?.length||!r.data){const codes=(r.errors||[]).map(e=>String(e.extensions?.code||"UNKNOWN").replace(/[^A-Z0-9_]/gi,"").slice(0,40));console.warn("Shopify Admin GraphQL rejected request",codes.join(",")||"NO_DATA");throw fail(502,"Shopify could not verify the request. Retry or contact support.")}
   return r.data;
 }
 const showcaseDefaults={autoplay:false,loop:true,heading:"See it in action",size:"compact",layout:"carousel"};
@@ -191,7 +192,8 @@ async function requirePro(req){
  if(!state.pro)throw fail(403,"CreatorVex Pro is required for the Video Showcase.");
  // Storefront must work after the merchant closes the app.
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));
- await offlineToken(req.shop,req);entitlementCache.delete(req.shop);
+ try{await offlineToken(req.shop,req)}catch(e){console.warn("Showcase offline authorization unavailable",e.statusCode||e.httpStatus||"unknown");throw fail(503,"Storefront authorization is unavailable. Reopen CreatorVex in Shopify Admin and retry.")}
+ cacheEntitlement(req.shop,true);
 }
 const purchaseQuery="query($id:ID!){node(id:$id){... on AppPurchaseOneTime{id name status test price{amount currencyCode}} ... on AppSubscription{id name status test}}}";
 async function reconcile(req,{abandonPro=false,test}={}){
@@ -232,8 +234,7 @@ app.get("/billing/return",(req,res)=>{
 });
 app.get("/api/billing",async(req,res)=>{
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));const test=await billingMode(req);await reconcile(req,{abandonPro:true,test});
- const state=await currentPlan(req);if(state.pro){try{await offlineToken(req.shop,req)}catch{state.storefrontUnavailable=true}}
- entitlementCache.delete(req.shop);
+ const state=await currentPlan(req);entitlementCache.delete(req.shop);if(state.pro){try{await offlineToken(req.shop,req);cacheEntitlement(req.shop,true)}catch{state.storefrontUnavailable=true}}
  await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));
  res.json({...state,communityEarnings:await communityEarnings(db,req.shop),testMode:test,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
 });
