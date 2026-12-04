@@ -1,0 +1,1 @@
+alter table creatorvex.billing_checkouts drop constraint billing_checkouts_status_check, add constraint billing_checkouts_status_check check (status in ('creating','pending','active','credited','declined','expired','canceled','unknown','abandoned'));
