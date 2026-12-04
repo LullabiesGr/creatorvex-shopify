@@ -758,12 +758,12 @@ function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets,hasSp
   busy=true;const revision=++previewRevision;create.disabled=true;direction.disabled=true;onSelect(null);await onBusy(true);result.replaceChildren(loading("Generating your scene preview…"));
   try{
    let row=await api("previews",{conceptSetId:setId,conceptIndex:index,idempotencyKey:key,expectedCredits:1,direction:text});
-   await pollPreview(row.id,revision);
+   await pollPreview(row.id,revision,false,true);
    key=null;
   }catch(e){if(current===epoch){result.replaceChildren(node("p",e.message+" Retry uses the same request ID."));create.textContent="Retry same preview"}}
   finally{busy=false;create.disabled=false;direction.disabled=Boolean(key);await onBusy(false)}
  },"secondary");
- async function pollPreview(id,revision,automatic=false){
+ async function pollPreview(id,revision,automatic=false,notifyCompletion=false){
   let errors=0;
   while(current===epoch&&root.isConnected&&revision===previewRevision){
    let row;try{row=await api("previews/"+id)}catch(e){if(++errors>=6)throw Error("Could not retrieve preview. Reopen this concept to check its status.");result.replaceChildren(loading("Connection interrupted. Checking preview…"));await new Promise(r=>setTimeout(r,5000));continue}errors=0;
@@ -788,9 +788,9 @@ function mountPreview(root,setId,index,current,{onBusy,onSelect,getTargets,hasSp
     usage.addEventListener("change",update);target.addEventListener("change",update);
     root.onModelChange=()=>{targets();if(hasSpace())target.value="";paint()};
     root.onReferenceReset=()=>{usage.value="none";paint()};
-    const saved=node("p",row.auto_preview?"Included concept preview · 0 credits · saved to My Creations.":"Saved automatically to My Creations · no extra credits.");saved.className="preview-saved";
+    const saved=node("p",row.auto_preview?"Included concept preview · 0 credits · saved to My Creations.":"Saved automatically to My Creations · no extra credits.");saved.className="preview-saved";if(notifyCompletion)toast("Image saved to My Creations");
     result.replaceChildren(img,node("p","AI preview — review product details and creator appearance."),download,saved,useLabel,targetLabel,warning);if(usage.value==="image")update();else onSelect(null);
-   }else{onSelect(null);result.replaceChildren(node("p",row.error_message||"Preview failed. Credit returned."))}
+   }else{onSelect(null);if(notifyCompletion)toast(row.error_message||"Preview failed",true);result.replaceChildren(node("p",row.error_message||"Preview failed. Credit returned."))}
    create.textContent="Generate another preview — 1 credit";return
   }
  }
