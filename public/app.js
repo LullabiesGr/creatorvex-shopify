@@ -1,4 +1,4 @@
-import {studio as recreateStudio,community as recreateCommunity,libraryAdmin,publicLibrary} from "./recreate.js";
+import {studio as recreateStudio,community as recreateCommunity,libraryAdmin,publicLibrary,jobPrompt} from "./recreate.js";
 import {referencePlan,referenceLabel,originalReferences,referenceCapacity,previewSelection} from "./reference-plan.js";
 import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
@@ -357,6 +357,7 @@ function videoCard(job){
  if(job.video_url){const v=node("video");v.src=job.video_url;v.controls=true;v.setAttribute("controlslist","nodownload");v.playsInline=true;v.preload="metadata";card.append(v);if(job.status==="completed"){const status=node("p");status.setAttribute("role","status");const download=button("Download video",()=>downloadVideo(job,download,status),"secondary");card.append(download,status)}}
  if(job.model_id)card.append(node("small",modelLabel(job.model_id)+" · "+job.duration+"s · "+job.resolution+" · "+job.aspect_ratio));
  if(job.error)card.append(node("p",job.error));
+ if(job.model_id==="recreate")jobPrompt(card,job,api,openPlans);
  if(job.status==="completed"&&job.video_url){
  recreateCommunity(card,job,api);
  card.append(qualityPanel(job));
