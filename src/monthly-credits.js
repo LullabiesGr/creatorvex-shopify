@@ -1,20 +1,27 @@
 export const MONTHLY_PRO_CREDITS=80;
 const DAY=86400000,INTERVAL=30*DAY;
-// Shopify Admin API reports the active period end, not settlement of the merchant's invoice.
-// For real subscriptions currentPeriodEnd is the trial end during trial and advances by 30 days
-// when billing begins. Never infer a grant from ACTIVE status alone.
-export function billablePeriod(plan,now=Date.now()){
- if(plan?.available===false||!plan?.pro||plan.test!==false||!/^gid:\/\/shopify\/AppSubscription\/\d+$/.test(plan.subscriptionId||"")||!Number.isInteger(plan.trialDays)||plan.trialDays<0||typeof plan.subscriptionCreatedAt!=="string"||typeof plan.currentPeriodEnd!=="string")return null;
- const created=Date.parse(plan.subscriptionCreatedAt),end=Date.parse(plan.currentPeriodEnd),start=end-INTERVAL;
+// The same eligibility rule is used for both modes. An ACTIVE subscription alone
+// does not prove that the trial has ended or that a paid period has started.
+// Shopify reports period dates, not settlement of the merchant's invoice.
+function periodFromEnd(plan,end,now){
+ if(plan?.available===false||!plan?.pro||!/^gid:\/\/shopify\/AppSubscription\/\d+$/.test(plan.subscriptionId||"")||!Number.isInteger(plan.trialDays)||plan.trialDays<0||typeof plan.subscriptionCreatedAt!=="string")return null;
+ const created=Date.parse(plan.subscriptionCreatedAt),start=end-INTERVAL;
  if(!Number.isFinite(created)||!Number.isFinite(end)||end<=now||start>now||start+1000<created+plan.trialDays*DAY)return null;
  return {subscriptionId:plan.subscriptionId,start:new Date(start).toISOString(),end:new Date(end).toISOString()};
 }
+export function billablePeriod(plan,now=Date.now()){
+ if(plan?.test!==false||typeof plan.currentPeriodEnd!=="string")return null;
+ return periodFromEnd(plan,Date.parse(plan.currentPeriodEnd),now);
+}
 export function developmentPeriod(plan,now=Date.now()){
- if(plan?.available===false||!plan?.pro||plan.test!==true||!/^gid:\/\/shopify\/AppSubscription\/\d+$/.test(plan.subscriptionId||"")||typeof plan.subscriptionCreatedAt!=="string")return null;
- const created=Date.parse(plan.subscriptionCreatedAt);
- if(!Number.isFinite(created)||created>now)return null;
- const start=created+Math.floor((now-created)/INTERVAL)*INTERVAL;
- return {subscriptionId:plan.subscriptionId,start:new Date(start).toISOString(),end:new Date(start+INTERVAL).toISOString()};
+ if(plan?.test!==true||typeof plan.currentPeriodEnd!=="string")return null;
+ // Shopify test subscriptions expose the first post-trial period end and do not
+ // advance that date on renewal. Simulate only the missing period advancement;
+ // never enable test entitlements before the same trial-end eligibility check.
+ const firstEnd=Date.parse(plan.currentPeriodEnd);
+ if(!Number.isFinite(firstEnd)||!Number.isFinite(now))return null;
+ const elapsed=Math.max(0,Math.floor((now-firstEnd)/INTERVAL)+1);
+ return periodFromEnd(plan,firstEnd+elapsed*INTERVAL,now);
 }
 // Caller holds the same transaction/advisory lock used by the wallet.
 export async function syncMonthlyCredits(c,shop,plan){
@@ -23,7 +30,7 @@ export async function syncMonthlyCredits(c,shop,plan){
   await c.query("update creatorvex.pro_credit_grants set revoked_at=now(),remaining=0 where shop=$1 and period_end>now() and revoked_at is null",[shop]);return;
  }
  // The subscription has already been verified against Shopify, including development-store eligibility.
- // Development grants are simulated 30-day periods from subscription creation, including the trial.
+ // Only test period advancement is simulated; the trial and grant rules match production.
  if(typeof plan.test!=="boolean")return;
  await c.query("update creatorvex.pro_credit_grants set revoked_at=now(),remaining=0 where shop=$1 and test<>$2 and period_end>now() and revoked_at is null",[shop,plan.test]);
  const p=plan.test?developmentPeriod(plan):billablePeriod(plan);if(!p)return;
