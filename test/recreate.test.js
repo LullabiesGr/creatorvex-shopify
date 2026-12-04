@@ -8,7 +8,7 @@ import {
   mediaPath,
   validSignature,
 } from "../src/recreate-media.js";
-import { mayUse, inputFor } from "../src/recreate.js";
+import { mayUse, inputFor, requirePromptPro, recreateDirection } from "../src/recreate.js";
 test("Recreate prices round up and reject unknown settings", () => {
   assert.deepEqual(
     ["480p", "720p", "1080p"].map((r) => price(10, r)),
@@ -75,4 +75,17 @@ test("Recreate always includes family-friendly product advertising direction",()
   if(direction)assert.ok(r.prompt.indexOf(direction)<r.prompt.indexOf("Create a family-friendly"));
   assert.deepEqual(r.video_urls,["signed"]);assert.equal(r.duration,10);
  }
+});
+
+
+test("Recreate prompt access fails closed and creative overrides require Pro",()=>{
+ const pro={pro:true,available:true};assert.doesNotThrow(()=>requirePromptPro(pro));
+ for(const plan of [null,{}, {pro:false}, {pro:true,available:false}])assert.throws(()=>requirePromptPro(plan));
+ assert.equal(recreateDirection({pro:false},"default",undefined),"default");
+ assert.throws(()=>recreateDirection({pro:false},"default","edit"),{statusCode:403});
+ assert.throws(()=>recreateDirection(pro,"default",["bad"]),{statusCode:400});
+ assert.throws(()=>recreateDirection(pro,"default","x".repeat(2001)),{statusCode:400});
+ assert.equal(recreateDirection(pro,"default"," new shot "),"new shot");
+ const edited=inputFor({images:["one"]},"signed",{duration:5,resolution:"480p",aspectRatio:"9:16"},recreateDirection(pro,"default"," new shot "));
+ assert.match(edited.prompt,/new shot/);assert.match(edited.prompt,/family-friendly/);assert.doesNotMatch(edited.prompt,/default/);
 });
