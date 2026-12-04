@@ -19,13 +19,13 @@ export function promoInput(b){const code=normalizePromo(b?.code),kind=b?.kind,pe
 export function baseQuote(kind,quantity){if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");return kind==="pro"?PRO_PRICE_CENTS:checkoutPrice(quantity)}
 export function discountQuote(kind,quantity,promo=null){const base=baseQuote(kind,quantity),discount=promo?Math.round(base*promo.percent_off/100):0;return {kind,baseCents:base,amountCents:base-discount,discountCents:discount,code:promo?.code||null,cycles:promo&&kind==="pro"?promo.cycles:0,percentOff:promo?.percent_off||0}}
 export function recurringPricing(quote){return {interval:"EVERY_30_DAYS",price:{amount:(PRO_PRICE_CENTS/100).toFixed(2),currencyCode:"USD"},...(quote.discountCents?{discount:{durationLimitInIntervals:quote.cycles,value:quote.amountCents===0?{percentage:1}:{amount:(quote.discountCents/100).toFixed(2)}}}:{})}}
-const counted="('creating','pending','unknown','active','credited','canceled')";
+const counted="('creating','pending','abandoned','unknown','active','credited','canceled')";
 export async function quotePromo(c,shop,kind,quantity,code,{lock=false,test=false}={}){
  const base=baseQuote(kind,quantity);if(!code)return discountQuote(kind,quantity);
  const {rows:[p]}=await c.query("select * from creatorvex.billing_promos where code=$1"+(lock?" for update":""),[code]);
  if(!p)throw fail(400,"Discount code is invalid.");
  // Exact pending checkout can still be resumed even if the promotion was paused.
- const {rows:[pending]}=await c.query("select amount_cents,discount_cents,promo_cycles from creatorvex.billing_checkouts where shop=$1 and promo_code=$2 and kind=$3 and credits=$4 and test=$5 and status='pending' order by created_at desc limit 1",[shop,code,kind,kind==="credits"?quantity:0,test]);
+ const {rows:[pending]}=await c.query("select amount_cents,discount_cents,promo_cycles from creatorvex.billing_checkouts where shop=$1 and promo_code=$2 and kind=$3 and credits=$4 and test=$5 and status in ('pending','abandoned') order by created_at desc limit 1",[shop,code,kind,kind==="credits"?quantity:0,test]);
  if(pending&&pending.amount_cents+pending.discount_cents===base)return {kind,baseCents:base,amountCents:pending.amount_cents,discountCents:pending.discount_cents,code,cycles:pending.promo_cycles,percentOff:p.percent_off};
  if(!p.active||p.expires_at&&new Date(p.expires_at)<=new Date()||!(p.kind==="both"||p.kind===kind))throw fail(400,"Discount code is unavailable for this purchase.");
  const {rows:[usage]}=await c.query("select count(*)::int as total,count(*) filter(where shop=$2)::int as own from creatorvex.billing_checkouts where promo_code=$1 and test=$3 and status in "+counted,[code,shop,test]);
