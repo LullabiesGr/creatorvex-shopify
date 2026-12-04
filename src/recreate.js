@@ -100,6 +100,15 @@ export function recreateDirection(plan, original, override) {
   if(typeof override!=="string"||override.length>2000)throw problem(400,"Creative direction must be 0–2000 characters.");
   return override.trim();
 }
+export function originalVideoPrompt(job){
+  const value=job?.recreate_prompt||job?.prompt;
+  return typeof value==="string"&&value.trim()?value:null;
+}
+export function sharedVideoPrompt(job,consent){
+  const prompt=originalVideoPrompt(job);
+  if(prompt&&consent!==true)throw problem(400,"Review and consent to sharing the original prompt.");
+  return prompt;
+}
 export function installRecreate(
   app,
   { db, reserve, shopProfile, ownerProfile, walletPlan, liveProduct },
@@ -114,7 +123,7 @@ export function installRecreate(
     const {
       rows: [j],
     } = await c.query(
-      "select j.id,j.video_url,j.duration," +
+      "select j.id,j.video_url,j.duration,j.prompt,j.recreate_prompt," +
         amountSql +
         " as spent from creatorvex.jobs j where j.id=$1 and j.shop=$2 and j.status='completed' and j.video_url is not null",
       [id(jobId), shop],
@@ -134,7 +143,8 @@ export function installRecreate(
     const profile = await shopProfile(req);
     return reserve(req.shop, async (c) => {
       await ensureAccount(c, req.shop, profile);
-      if (jobId) await source(c, req.shop, jobId);
+      const original=jobId?await source(c, req.shop, jobId):null;
+      const publicPrompt=kind==="community"?sharedVideoPrompt(original,req.body.promptConsent):null;
       if (kind === "private") {
         await c.query(
           "delete from " +
@@ -161,7 +171,7 @@ export function installRecreate(
       } = await c.query(
         "insert into " +
           videos +
-          "(shop,kind,status,title,category,direction,source_job_id,consent_at,digest,media,seconds) values($1,$2,$3,$4,$5,$6,$7,case when $2='community' then now() end,$8,$9,$10) on conflict do nothing returning id",
+          "(shop,kind,status,title,category,direction,source_job_id,consent_at,digest,media,seconds,public_prompt) values($1,$2,$3,$4,$5,$6,$7,case when $2='community' then now() end,$8,$9,$10,$11) on conflict do nothing returning id",
         [
           req.shop,
           kind,
@@ -175,6 +185,7 @@ export function installRecreate(
           digest,
           bytes,
           seconds,
+          publicPrompt,
         ],
       );
       if (!item) throw problem(409, "This video has already been submitted.");
@@ -246,18 +257,18 @@ export function installRecreate(
   });
   app.get("/api/recreate/library/:id/prompt", async(req,res)=>{
     requirePromptPro(await walletPlan(req));
-    const {rows:[v]}=await db.query("select id,kind,status,shop,direction from "+videos+" where id=$1",[id(req.params.id)]);
+    const {rows:[v]}=await db.query("select id,kind,status,shop,direction,public_prompt from "+videos+" where id=$1",[id(req.params.id)]);
     if(!mayUse(v,req.shop))throw problem(404,"Reference unavailable.");
-    // Community videos share media, not their original private production prompts.
     const direction=v.kind==="featured"?v.direction:"";
-    const prompt=inputFor({images:[]},"",{duration:10,resolution:"720p",aspectRatio:"9:16"},direction).prompt;
-    res.set("Cache-Control","private, no-store").json({direction,prompt,kind:"recreation_instructions"});
+    const recreationPrompt=inputFor({images:[]},"",{duration:10,resolution:"720p",aspectRatio:"9:16"},direction).prompt;
+    const original=v.status==="published"?v.public_prompt:null;
+    res.set("Cache-Control","private, no-store").json({direction,prompt:original||recreationPrompt,kind:original?"original_shared_prompt":"recreation_instructions"});
   });
   app.get("/api/recreate/jobs/:id/prompt",async(req,res)=>{
     requirePromptPro(await walletPlan(req));
-    const {rows:[j]}=await db.query("select recreate_prompt from creatorvex.jobs where id=$1 and shop=$2 and model_id='recreate'",[id(req.params.id),req.shop]);
+    const {rows:[j]}=await db.query("select recreate_prompt,prompt from creatorvex.jobs where id=$1 and shop=$2",[id(req.params.id),req.shop]);
     if(!j)throw problem(404,"Recreate video not found.");
-    res.set("Cache-Control","private, no-store").json({prompt:j.recreate_prompt??null});
+    res.set("Cache-Control","private, no-store").json({prompt:originalVideoPrompt(j)});
   });
   app.post("/api/recreate/upload", raw, async (req, res) => {
     if (req.query.rights !== "yes")
@@ -269,12 +280,16 @@ export function installRecreate(
     const {
       rows: [v],
     } = await db.query(
-      "select status,rewarded from " +
+      "select status,rewarded,public_prompt is not null as prompt_shared from " +
         videos +
         " where shop=$1 and source_job_id=$2 and kind='community'",
       [req.shop, j.id],
     );
-    res.json({ reward: v?.rewarded ? 0 : reward(j.duration, j.spent), ...v });
+    res.set("Cache-Control","private, no-store").json({ reward: v?.rewarded ? 0 : reward(j.duration, j.spent), ...v,hasPrompt:Boolean(originalVideoPrompt(j)) });
+  });
+  app.get("/api/recreate/community/:job/prompt",async(req,res)=>{
+    const j=await source(db,req.shop,req.params.job);
+    res.set("Cache-Control","private, no-store").json({prompt:originalVideoPrompt(j)});
   });
   app.post("/api/recreate/community/:job", async (req, res) => {
     const j = await source(db, req.shop, req.params.job);
@@ -282,18 +297,19 @@ export function installRecreate(
       await db.query(
         "update " +
           videos +
-          " set status='withdrawn' where shop=$1 and source_job_id=$2 and kind='community' and status in ('published','pending','disabled')",
+          " set status='withdrawn',public_prompt=null where shop=$1 and source_job_id=$2 and kind='community' and status in ('published','pending','disabled')",
         [req.shop, j.id],
       );
       return res.json({ ok: true });
     }
     if (req.body.consent !== true)
       throw problem(400, "Publication requires explicit consent.");
+    const publicPrompt=sharedVideoPrompt(j,req.body.promptConsent);
     const restored = await db.query(
       "update " +
         videos +
-        " set status='pending',consent_at=now() where source_job_id=$1 and shop=$2 and status='withdrawn' returning id",
-      [j.id, req.shop],
+        " set status='pending',consent_at=now(),public_prompt=$3 where source_job_id=$1 and shop=$2 and status='withdrawn' returning id",
+      [j.id, req.shop,publicPrompt],
     );
     if (restored.rowCount) return res.json({ status: "pending" });
     await save(
