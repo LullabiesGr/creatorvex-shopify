@@ -19,7 +19,8 @@ export function developmentPeriod(plan,now=Date.now()){
  // advance that date on renewal. Simulate only the missing period advancement;
  // never enable test entitlements before the same trial-end eligibility check.
  const firstEnd=Date.parse(plan.currentPeriodEnd);
- if(!Number.isFinite(firstEnd)||!Number.isFinite(now))return null;
+ const created=Date.parse(plan.subscriptionCreatedAt);
+ if(!Number.isFinite(firstEnd)||!Number.isFinite(now)||!Number.isFinite(created)||!Number.isInteger(plan.trialDays)||plan.trialDays<0||firstEnd-INTERVAL+1000<created+plan.trialDays*DAY)return null;
  const elapsed=Math.max(0,Math.floor((now-firstEnd)/INTERVAL)+1);
  return periodFromEnd(plan,firstEnd+elapsed*INTERVAL,now);
 }
