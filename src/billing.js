@@ -1,13 +1,17 @@
 import {createHmac,timingSafeEqual,createHash,createCipheriv,createDecipheriv,randomBytes} from "node:crypto";
 export const PRO_PLAN="CreatorVex Pro",PRO_PRICE_CENTS=1499,TRIAL_DAYS=7,CREDIT_VALUE_CENTS=20;
-// Production charges only. Shopify still controls merchant approval and development-store eligibility.
-export const billingTest=()=>false;
+// Trust only the authenticated Shopify ShopPlan response. Never fall back to a real charge on a missing plan.
+export function billingTest(data){
+ const value=data?.shop?.plan?.partnerDevelopment;
+ if(typeof value!=="boolean")throw Object.assign(Error("Shopify store billing eligibility could not be verified. Please retry."),{statusCode:503});
+ return value;
+}
 export const free=(available=true)=>({plan:"free",pro:false,available,trialEndsAt:null});
-export const subscriptionQuery="query { currentAppInstallation { activeSubscriptions { id name status test createdAt trialDays currentPeriodEnd lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } } } } } } }";
+export const subscriptionQuery="query { shop { plan { partnerDevelopment } } currentAppInstallation { activeSubscriptions { id name status test createdAt trialDays currentPeriodEnd lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } } } } } } }";
 export function activePro(data,{allowTest=false}={}){
  const list=data?.currentAppInstallation?.activeSubscriptions;
  if(!Array.isArray(list))throw Error("Shopify did not return subscriptions.");
- return list.find(s=>s.name===PRO_PLAN&&s.status==="ACTIVE"&&(!s.test||allowTest)&&s.lineItems?.some(x=>{const p=x.plan?.pricingDetails;return p?.__typename==="AppRecurringPricing"&&p.interval==="EVERY_30_DAYS"&&p.price?.currencyCode==="USD"&&[PRO_PRICE_CENTS/100,6.99].includes(Number(p.price.amount))}))||null;
+ return list.find(s=>s.name===PRO_PLAN&&s.status==="ACTIVE"&&(s.test===false||(allowTest&&s.test===true))&&s.lineItems?.some(x=>{const p=x.plan?.pricingDetails;return p?.__typename==="AppRecurringPricing"&&p.interval==="EVERY_30_DAYS"&&p.price?.currencyCode==="USD"&&[PRO_PRICE_CENTS/100,6.99].includes(Number(p.price.amount))}))||null;
 }
 export function planFromSubscription(s){
  if(!s)return free();
