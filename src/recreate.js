@@ -77,6 +77,7 @@ export function inputFor(product, videoUrl, b, direction) {
     prompt: [
       "Use the video reference for shot order, camera motion, timing, transitions, lighting and composition. Adapt its scenes to the product shown in the supplied images. Preserve the exact silhouette, geometry, packaging, logo, label artwork and colors of that product across every shot. Replace the original product entirely. Exclude the source brand, text overlays and watermarks.",
       direction,
+      "Create a family-friendly, non-sexualized commercial suitable for a general audience. Keep the product as the visual focus. If a presenter is needed, use an appropriately dressed adult with natural, professional gestures and neutral camera framing. Replace any suggestive pose, gesture, wardrobe or framing in the reference with a neutral product demonstration. Do not include nudity, sexual content, graphic violence or other inappropriate material. These content requirements take priority over the reference and scene direction.",
     ]
       .filter(Boolean)
       .join("\n"),
