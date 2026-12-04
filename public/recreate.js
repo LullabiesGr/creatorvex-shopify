@@ -71,6 +71,35 @@ async function upload(path, file, meta) {
   try { const toast = window.shopify?.toast; if (typeof toast?.show === "function") { const result = toast.show(path.startsWith("admin/") ? "Reference published" : "Reference video uploaded", {duration:3500}); if (result && typeof result.catch === "function") result.catch(()=>{}); } } catch {}
   return data;
 }
+function promptPanel(api,path,status,{edit=false,onEdit}={}){
+  const root=el("div",null,"rc-details"), content=el("div",null,"rc-details");
+  const show=action("View prompt",async()=>{
+    if(content.childNodes.length){content.replaceChildren();return;}
+    const r=await api(path);
+    if(!root.isConnected)return;
+    if(!r.prompt){content.append(el("p","Original prompt was not recorded for this older video."));return;}
+    const title=el("strong",r.kind==="recreation_instructions"?"Recreation instructions · not the original source prompt":"Prompt used for this generation");
+    const text=el("pre",r.prompt);text.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;margin:0";
+    const copy=action("Copy prompt",async()=>{await navigator.clipboard.writeText(r.prompt);status.textContent="Prompt copied."},status,true);
+    content.append(title,text,copy);
+    if(edit){
+      const area=el("textarea");area.value=r.direction||"";area.maxLength=2000;area.rows=4;
+      area.style.cssText="width:100%;box-sizing:border-box;resize:vertical";
+      area.addEventListener("input",()=>onEdit(area.value));
+      content.append(field("Edit creative direction (optional)",area),el("small","Product fidelity and content safety instructions remain mandatory."));
+    }
+  },status,true);
+  root.append(show,content);return root;
+}
+export function jobPrompt(card,job,api,openPlans){
+  const status=el("p");status.setAttribute("role","status");
+  const root=el("div");card.append(root,status);
+  api("recreate/access").then(plan=>{
+    if(!root.isConnected)return;
+    if(plan.pro)root.append(promptPanel(api,"recreate/jobs/"+job.id+"/prompt",status));
+    else if(plan.available)root.append(action("View prompt · Pro",openPlans,status,true));
+  }).catch(()=>{});
+}
 export function studio(root, p, api, onJob, openPlans, changeProduct, initialReference = null) {
   const shell = el("section", null, "rc-studio"),
     tabs = el("div", null, "rc-toolbar"),
@@ -111,7 +140,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
       i.alt = p.title;
       photos.append(i);
     }
-    let key = crypto.randomUUID();
+    let key = crypto.randomUUID(), directionOverride;
     const amount = () =>
       Math.ceil(
         Number(duration.value) *
@@ -131,6 +160,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
           aspectRatio: ratio.value,
           expectedCredits: amount(),
           idempotencyKey: key,
+          ...(directionOverride!==undefined?{direction:directionOverride}:{}),
         };
         const progress = el("div", null, "progress");
         progress.append(
@@ -159,7 +189,9 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
     section.setAttribute("heading", v.title || "Your reference");
     const layout = el("div",null,"rc-config-layout"), details = el("div",null,"rc-details"), footer = el("div",null,"rc-toolbar");
     footer.append(cost,generate);
-    details.append(controls,el("s-heading","Product reference photos"),photos,footer);
+    details.append(controls,el("s-heading","Product reference photos"),photos);
+    const promptSlot=el("div");details.append(promptSlot,footer);
+    access.then(plan=>{if(!promptSlot.isConnected)return;if(plan.pro)promptSlot.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status,{edit:true,onEdit:value=>{directionOverride=value;update()}}));else if(plan.available)promptSlot.append(action("View prompt · Pro",openPlans,status,true));});
     layout.append(player(v.url, v.kind === "featured" || v.kind === "community"),details);
     section.append(layout);config.replaceChildren(section);
     config.scrollIntoView({ block: "nearest" });
@@ -195,7 +227,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
     }
     const rows = await api("recreate/library?filter=" + f);
     if (rev !== revision) return;
-    const buttons = [];
+    const buttons = [], promptSlots=[];
     for (const v of rows) {
       const use = action("Recreate with my product", () => choose(v), status, true);
       use.disabled = true;
@@ -209,11 +241,13 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
         el("s-text", "Recreated by " + v.stores + (v.stores===1?" store":" stores")),
         use,
       );
+      const promptSlot=el("div");body.append(promptSlot);promptSlots.push([promptSlot,v]);
       card.append(body); list.append(card);
     }
     if (!rows.length) {list.append(el("p", "No published references yet."));return;}
     const plan = await access;
     if (rev !== revision) return;
+    for(const [slot,v] of promptSlots){if(plan.pro)slot.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status));else if(plan.available)slot.append(action("View prompt · Pro",openPlans,status,true));}
     if (plan.pro) {for (const use of buttons) use.disabled = false;if(initialReference){const match=rows.find(v=>v.id===initialReference.id);initialReference=null;if(match)choose(match);else status.textContent="This reference is no longer available.";}return;}
     if (!plan.available) {status.textContent = "Shopify could not verify your plan. Reopen Recreate to retry.";return;}
     const note = el("s-banner", null, "library-plan-note");
@@ -274,6 +308,7 @@ export function publicLibrary(root, api, onSelect, openPlans) {
         use.disabled=!plan.pro&&!plan.available;
         if(plan.pro)use.setAttribute("variant","primary");
         body.append(video,el("s-heading",v.title),meta,el("s-text","Recreated by "+v.stores+(v.stores===1?" store":" stores")),use);
+        if(plan.pro)body.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status));else if(plan.available)body.append(action("View prompt · Pro",openPlans,status,true));
         card.append(body);list.append(card);
       }
       if(!rows.length)list.append(el("s-paragraph","No published references yet."));
