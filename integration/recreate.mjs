@@ -19,6 +19,7 @@ test("Recreate HTTP flow, wallet, moderation, redaction and public counters", as
     "recreate",
     "recreate_prompts",
     "community_shared_prompts",
+    "recreate_bandwidth",
     "pro_credit_grants_test_mode",
   ])
     await db.exec(

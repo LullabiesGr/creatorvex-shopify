@@ -155,3 +155,13 @@ export async function inspectVideo(bytes) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+// A separate small preview, never re-encodes or modifies the source MP4.
+export async function makePoster(bytes){
+ const dir=await mkdtemp(join(tmpdir(),"cv-poster-"));
+ try{
+  const path=join(dir,"input.mp4");await writeFile(path,bytes);
+  const {stdout}=await run(process.env.FFMPEG_PATH||"ffmpeg",["-nostdin","-v","error","-xerror","-max_alloc","67108864","-protocol_whitelist","file","-threads","1","-f","mov","-enable_drefs","0","-i",path,"-map","0:v:0","-an","-sn","-frames:v","1","-vf","scale=320:320:force_original_aspect_ratio=decrease:force_divisible_by=2","-threads","1","-c:v","mjpeg","-q:v","5","-f","image2pipe","-"],{timeout:10000,maxBuffer:160*1024,encoding:"buffer"});
+  return Buffer.isBuffer(stdout)&&stdout.length>4&&stdout[0]===255&&stdout[1]===216?stdout:null;
+ }catch{return null}finally{await rm(dir,{recursive:true,force:true}).catch(()=>{})}
+}

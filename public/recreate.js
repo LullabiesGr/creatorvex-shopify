@@ -27,12 +27,39 @@ function select(items) {
 }
 function player(url, libraryReference = false) {
   const v = el("video");
-  v.src = url;
+  v.preload = "none";
   v.playsInline = true;
   v.controls = true;
   if (libraryReference) v.setAttribute("controlslist", "nodownload");
-  v.preload = "metadata";
+  v.src = url;
   return v;
+}
+// No MP4 source is attached to a library card before an explicit click.
+function libraryPreview(v){
+  const root=el("div",null,"rc-video-preview"),play=el("button",null,"rc-preview-play");
+  root.style.cssText="position:relative;min-width:0;width:100%;aspect-ratio:9/16;max-height:300px;background:#171717;border-radius:8px;overflow:hidden";
+  play.type="button";play.setAttribute("aria-label","Play "+(v.title||"reference video"));
+  play.style.cssText="display:grid;place-items:center;position:absolute;inset:0;width:100%;height:100%;border:0;background:#171717;color:white;cursor:pointer;padding:0";
+  if(v.poster){const img=el("img");img.alt="";img.loading="lazy";img.decoding="async";img.style.cssText="width:100%;height:100%;object-fit:contain;position:absolute;inset:0";img.addEventListener("error",()=>img.remove(),{once:true});img.src=v.poster;play.append(img)}
+  const label=el("span","▶ Play");label.style.cssText="z-index:1;background:rgba(0,0,0,.7);padding:9px 13px;border-radius:6px;color:white";play.append(label);root.append(play);
+  play.addEventListener("click",()=>{
+    const video=player(v.url,true);
+    video.style.cssText="display:block;width:100%;height:100%;object-fit:contain";
+    video.setAttribute("aria-label",v.title||"Reference video");
+    for(const other of document.querySelectorAll(".rc-video-preview video"))other.pause();
+    video.addEventListener("play",()=>{for(const other of document.querySelectorAll(".rc-video-preview video"))if(other!==video)other.pause()});
+    root.replaceChildren(video);video.play().catch(()=>{});
+  },{once:true});
+  return root;
+}
+function renderPaged(rows,list,render){
+  let offset=0;
+  function next(){
+    const end=Math.min(offset+12,rows.length);
+    for(;offset<end;offset++)render(rows[offset]);
+    if(offset<rows.length){const more=el("button","Load more ("+(rows.length-offset)+")","admin-secondary");more.type="button";more.onclick=()=>{more.remove();next()};list.append(more)}
+  }
+  next();
 }
 function action(label, fn, status, polaris = false) {
   const b = polaris ? el("s-button", label) : el("button", label, "admin-secondary");
@@ -193,7 +220,7 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
     details.append(controls,el("s-heading","Product reference photos"),photos);
     const promptSlot=el("div");details.append(promptSlot,footer);
     access.then(plan=>{if(!promptSlot.isConnected)return;if(plan.pro)promptSlot.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status,{edit:true,onEdit:value=>{directionOverride=value;update()}}));else if(plan.available)promptSlot.append(action("View prompt · Pro",openPlans,status,true));});
-    layout.append(player(v.url, v.kind === "featured" || v.kind === "community"),details);
+    layout.append(v.kind==="featured"||v.kind==="community"?libraryPreview(v):player(v.url),details);
     section.append(layout);config.replaceChildren(section);
     config.scrollIntoView({ block: "nearest" });
   }
@@ -226,30 +253,25 @@ export function studio(root, p, api, onJob, openPlans, changeProduct, initialRef
       form.append(file,name,rights,use);section.append(form);list.append(section);
       return;
     }
-    const rows = await api("recreate/library?filter=" + f);
+    const [rows,plan] = await Promise.all([api("recreate/library?filter=" + f),access]);
     if (rev !== revision) return;
-    const buttons = [], promptSlots=[];
-    for (const v of rows) {
+    renderPaged(rows,list,v=>{
       const use = action("Recreate with my product", () => choose(v), status, true);
-      use.disabled = true;
-      buttons.push(use);
+      use.disabled = !plan.pro;
       const card = el("s-section"), body = el("div", null, "rc-card"), meta = el("div",null,"rc-meta");
       meta.append(el("s-badge",v.category),el("s-text",Number(v.seconds).toFixed(1)+"s"));
       body.append(
-        player(v.url, true),
+        libraryPreview(v),
         el("s-heading", v.title),
         meta,
         el("s-text", "Recreated by " + v.stores + (v.stores===1?" store":" stores")),
         use,
       );
-      const promptSlot=el("div");body.append(promptSlot);promptSlots.push([promptSlot,v]);
+      if(plan.pro)body.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status));else if(plan.available)body.append(action("View prompt · Pro",openPlans,status,true));
       card.append(body); list.append(card);
-    }
+    });
     if (!rows.length) {list.append(el("p", "No published references yet."));return;}
-    const plan = await access;
-    if (rev !== revision) return;
-    for(const [slot,v] of promptSlots){if(plan.pro)slot.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status));else if(plan.available)slot.append(action("View prompt · Pro",openPlans,status,true));}
-    if (plan.pro) {for (const use of buttons) use.disabled = false;if(initialReference){const match=rows.find(v=>v.id===initialReference.id);initialReference=null;if(match)choose(match);else status.textContent="This reference is no longer available.";}return;}
+    if (plan.pro) {if(initialReference){const match=rows.find(v=>v.id===initialReference.id);initialReference=null;if(match)choose(match);else status.textContent="This reference is no longer available.";}return;}
     if (!plan.available) {status.textContent = "Shopify could not verify your plan. Reopen Recreate to retry.";return;}
     const note = el("s-banner", null, "library-plan-note");
     const badge = el("s-badge", "Pro");
@@ -300,10 +322,8 @@ export function publicLibrary(root, api, onSelect, openPlans) {
         if(plan.available)banner.append(action("View plans",openPlans,status,true));
         banner.style.display="";
       }
-      for(const v of rows){
-        const card=el("s-section"),body=el("div",null,"rc-card"),meta=el("div",null,"rc-meta"),video=player(v.url,true);
-        video.setAttribute("aria-label",v.title||"Reference video");
-        video.addEventListener("play",()=>{for(const other of list.querySelectorAll("video"))if(other!==video)other.pause();});
+      renderPaged(rows,list,v=>{
+        const card=el("s-section"),body=el("div",null,"rc-card"),meta=el("div",null,"rc-meta"),video=libraryPreview(v);
         meta.append(el("s-badge",v.kind==="featured"?"Featured":"Community"),el("s-badge",v.category),el("s-text",Number(v.seconds).toFixed(1)+"s"));
         const use=action(plan.pro?"Recreate with my product":plan.available?"Unlock with Pro":"Recreate unavailable",()=>plan.pro?onSelect(v):openPlans(),status,true);
         use.disabled=!plan.pro&&!plan.available;
@@ -311,7 +331,7 @@ export function publicLibrary(root, api, onSelect, openPlans) {
         body.append(video,el("s-heading",v.title),meta,el("s-text","Recreated by "+v.stores+(v.stores===1?" store":" stores")),use);
         if(plan.pro)body.append(promptPanel(api,"recreate/library/"+v.id+"/prompt",status));else if(plan.available)body.append(action("View prompt · Pro",openPlans,status,true));
         card.append(body);list.append(card);
-      }
+      });
       if(!rows.length)list.append(el("s-paragraph","No published references yet."));
     }catch(e){if(rev===revision&&shell.isConnected){list.replaceChildren();status.textContent=e.message;list.append(action("Retry",()=>filter(f),status,true));}}
   }
