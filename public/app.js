@@ -18,7 +18,7 @@ const promoFields=kind=>kind==="pro"?[$("proPromo"),$("proPromoStatus")]:[$("cre
 let promoRevision={pro:0,credits:0};
 function resetPromo(kind){promoRevision[kind]++;const [,status]=promoFields(kind);status.textContent="";status.className="";if(kind==="credits"){const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · "+money(q*20);$("buyCredits").textContent="Buy "+q+" credits — "+money(q*20)}else $("upgradePlan").textContent="Start 7-day free trial"}
 async function checkPromo(kind){
- const [field,status]=promoFields(kind),quantity=kind==="credits"?Number($("buyQuantity").value):0,code=field.value.trim(),revision=++promoRevision[kind];
+ const [field,status]=promoFields(kind),quantity=kind==="credits"?Number($("buyQuantity").value):0,code=String(field.value??"").trim(),revision=++promoRevision[kind];
  status.textContent="Checking price…";
  try{const quote=await api("billing/quote",{kind,quantity,promoCode:code});if(revision!==promoRevision[kind])throw Error("Price changed. Apply again.");
   status.className="promo-success";status.textContent=quote.code?(quote.percentOff+"% off · "+money(quote.amountCents)+(kind==="pro"?"/month for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" · code "+quote.code):"Standard price: "+money(quote.amountCents);
@@ -31,14 +31,17 @@ async function startCheckout(kind){
  if(billingBusy)return;const quantity=Number($("buyQuantity").value);
  if(kind==="credits"&&(!Number.isSafeInteger(quantity)||quantity<10||quantity>1000)){notice("Choose 10 to 1,000 credits.",true);return}
  billingBusy=true;$("upgradePlan").disabled=true;$("buyCredits").disabled=true;
+ const [,status]=promoFields(kind);$("billingNotice").textContent="";status.textContent="Checking price…";
  try{
   const quote=await checkPromo(kind);
   const description=kind==="pro"?"CreatorVex Pro "+money(quote.amountCents)+"/month"+(quote.code?" for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":"")+" after eligible 7-day trial":quantity+" credits for "+money(quote.amountCents);
   if(!confirm("Continue to Shopify to approve "+description+"?"))return;
-  $("billingNotice").textContent="Opening Shopify checkout…";
+  status.textContent="Opening Shopify checkout…";$("billingNotice").textContent="Opening Shopify checkout…";
   const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{}),promoCode:quote.code,expectedAmountCents:quote.amountCents});
-  if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}await openPlans()
- }catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
+  if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}
+  if(result.alreadyActive){status.textContent="Your Pro subscription is already active.";await openPlans();return}
+  throw Error("Shopify did not return a checkout link. Refresh your billing status before retrying.");
+ }catch(e){status.className="error";status.textContent=e.message;$("billingNotice").textContent=e.message;toast(e.message,true)}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
 }
 async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";$("walletBreakdown").textContent=a.permanentCredits+" permanent credits · "+a.monthlyCredits+" monthly Pro credits"+(a.monthlyCreditsExpireAt?" · monthly credits expire "+new Date(a.monthlyCreditsExpireAt).toLocaleDateString():"");$("analyticsNav").textContent=a.pro?"Analytics":"Analytics · Pro";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let libraryReference=null;
