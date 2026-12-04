@@ -9,6 +9,7 @@ import {sendVideoDownload} from "./video-download.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
+import {persistVideoState,recoverVideoRefunds,rejectedVideo} from "./video-state.js";
 import {getShowcase,updateShowcase,videoEntry,layouts,showcaseCount} from "./showcase.js";
 import {installAdminSupport,normalizePromo,quotePromo,baseQuote,recurringPricing} from "./admin-support.js";
 import {installRecreate} from "./recreate.js";
@@ -304,7 +305,7 @@ app.post("/api/billing/cancel",async(req,res)=>{
 app.get("/api/account",async(req,res)=>{
  const profile=await shopProfile(req);
  await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
- const plan=await walletPlan(req);const balance=await reserve(req.shop,async c=>{await syncMonthlyCredits(c,req.shop,plan);return walletBalance(c,req.shop,{allowMonthly:plan.available!==false&&plan.pro})});
+ const plan=await walletPlan(req);const balance=await reserve(req.shop,async c=>{await syncMonthlyCredits(c,req.shop,plan);await recoverVideoRefunds(c,req.shop);return walletBalance(c,req.shop,{allowMonthly:plan.available!==false&&plan.pro})});
  res.json({...balance,pro:plan.pro,available:plan.available,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS});
 });
 installCreators(app,{db,reserve,shopProfile,currentPlan});
@@ -442,10 +443,11 @@ app.post("/api/jobs",async(req,res)=>{
     const r=await submitVideo(set.product,prompt,s,set.purpose,finalPlan.map(e=>e.url));
     if(typeof r.request_id!=="string"||!r.request_id)throw Error("Missing request ID");
     const state=normalizeStatus(r)||{status:"queued",video_url:null,error:null};
-    const {rows:[row]}=await db.query("update creatorvex.jobs set provider_id=$1,status=$2,video_url=$3,error=$4,updated_at=now() where id=$5 and shop=$6 returning "+publicJob,[r.request_id,state.status,state.video_url,state.error,job.id,req.shop]);
-    res.status(202).json(row)
-  }catch{
-    await db.query("update creatorvex.jobs set status='submission_unknown',error='Submission could not be confirmed; do not retry automatically.',updated_at=now() where id=$1 and shop=$2",[job.id,req.shop]);
+    const row=await reserve(req.shop,c=>persistVideoState(c,req.shop,job.id,state,{providerId:r.request_id,initial:true}));
+    res.status(202).json(row||job)
+  }catch(e){
+    if(rejectedVideo(e)){const row=await reserve(req.shop,c=>persistVideoState(c,req.shop,job.id,{status:"failed",error:"Provider rejected the video request"},{initial:true}));if(row)return res.status(202).json(row)}
+    await db.query("update creatorvex.jobs set status='submission_unknown',error='Submission could not be confirmed; do not retry automatically.',updated_at=now() where id=$1 and shop=$2 and status='submitting'",[job.id,req.shop]);
     res.status(502).json({error:"Video submission could not be confirmed. Check My Creations before trying again."})
   }
 });
@@ -461,10 +463,11 @@ app.get("/api/jobs/:id",async(req,res)=>{
     try{
       const state=normalizeStatus(await getVideo(job.provider_id));
       if(state){
-        const {rows:[row]}=await db.query("update creatorvex.jobs set status=$1,video_url=$2,error=$3,updated_at=now() where id=$4 and shop=$5 and status in ('queued','in_progress') returning "+publicJob,[state.status,state.video_url,state.error,job.id,req.shop]);if(row)return res.json(row);
+        const row=await reserve(req.shop,c=>persistVideoState(c,req.shop,job.id,state));if(row)return res.json(row);
       }
     }catch{ /* Temporary polling failure: retain state, retry on next poll. */ }
   }
+  if(["failed","nsfw","canceled"].includes(job.status)){await reserve(req.shop,c=>recoverVideoRefunds(c,req.shop,job.id));const {rows:[latest]}=await db.query("select "+publicJob+" from creatorvex.jobs where id=$1 and shop=$2",[job.id,req.shop]);if(latest)return res.json(latest)}
   delete job.provider_id;res.json(job)
 });
 // Merchant-triggered only. Source and product are read from the authenticated shop's job.
@@ -553,4 +556,17 @@ app.use((err,req,res,next)=>{
   console.error("Request failed",req.method,req.path,code);
   res.status(code).json({error:code===500?"Something went wrong. Please try again.":err.message})
 });
+// Reconcile submitted videos even if the merchant closes the app. No retries of generation itself.
+let checkingVideos=false;
+async function checkPendingVideos(){
+ if(checkingVideos)return;checkingVideos=true;
+ try{
+  const {rows}=await db.query("select j.id,j.shop,j.provider_id from creatorvex.jobs j join creatorvex.shop_accounts a on a.shop=j.shop and a.uninstalled_at is null where j.status in ('queued','in_progress') and j.provider_id is not null and j.updated_at<now()-interval '25 seconds' order by j.updated_at limit 12");
+  for(let i=0;i<rows.length;i+=3)await Promise.allSettled(rows.slice(i,i+3).map(async j=>{
+   try{const state=normalizeStatus(await getVideo(j.provider_id));if(state)await reserve(j.shop,c=>persistVideoState(c,j.shop,j.id,state));}
+   catch{await db.query("update creatorvex.jobs set updated_at=now() where id=$1 and shop=$2 and status in ('queued','in_progress')",[j.id,j.shop]).catch(()=>{})}
+  }));
+ }catch{}finally{checkingVideos=false}
+}
+setInterval(()=>void checkPendingVideos(),30000).unref();
 app.listen(Number(process.env.PORT)||3000,"0.0.0.0",()=>console.log("CreatorVex ready"));
