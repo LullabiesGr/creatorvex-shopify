@@ -6,6 +6,7 @@ import {
   refundBeforeSubmission,
 } from "./credits.js";
 import { syncMonthlyCredits } from "./monthly-credits.js";
+import { persistVideoState, failedVideo } from "./video-state.js";
 import { OWNER_SHOP, isOwner } from "./admin-support.js";
 import {
   downloadVideo,
@@ -498,17 +499,8 @@ export function installRecreate(
     }
     const state = normalizeStatus(data) || { status: "queued" };
     await reserve(req.shop, async (c) => {
-      await c.query(
-        "update creatorvex.jobs set provider_id=$2,status=$3,video_url=$4,error=$5,updated_at=now() where id=$1",
-        [
-          result.id,
-          data.request_id,
-          state.status,
-          state.video_url,
-          state.error,
-        ],
-      );
-      if (!["failed", "nsfw", "canceled"].includes(state.status))
+      const updated=await persistVideoState(c,req.shop,result.id,state,{providerId:data.request_id,initial:true});
+      if (updated && !failedVideo(state.status))
         await c.query(
           "insert into " +
             events +
