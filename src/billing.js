@@ -1,5 +1,5 @@
 import {createHmac,timingSafeEqual,createHash,createCipheriv,createDecipheriv,randomBytes} from "node:crypto";
-export const PRO_PLAN="CreatorVex Pro",PRO_PRICE_CENTS=1499,TRIAL_DAYS=7,CREDIT_VALUE_CENTS=20;
+export const PRO_PLAN="CreatorVex Pro",PRO_PRICE_CENTS=1499,TRIAL_DAYS=0,CREDIT_VALUE_CENTS=20;
 // Trust only the authenticated Shopify ShopPlan response. Never fall back to a real charge on a missing plan.
 export function billingTest(data){
  const value=data?.shop?.plan?.partnerDevelopment;
