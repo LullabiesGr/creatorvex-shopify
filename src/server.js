@@ -244,6 +244,16 @@ app.post("/api/billing/start",async(req,res)=>{
   const quote=await quotePromo(c,req.shop,kind,credits,code,{lock:true,test}),amount=quote.amountCents;
   if(req.body.expectedAmountCents!==undefined&&req.body.expectedAmountCents!==amount||code&&req.body.expectedAmountCents!==amount)throw fail(409,"Price changed. Apply the discount again before checkout.");
   const {rows:[row]}=await c.query("insert into creatorvex.billing_checkouts(shop,kind,credits,amount_cents,test,promo_code,discount_cents,promo_cycles) values($1,$2,$3,$4,$5,$6,$7,$8) returning *",[req.shop,kind,credits,amount,test,code,quote.discountCents,quote.cycles]);
+  // A fully discounted credit pack is a free promotional redemption, not a Shopify charge.
+  // The promo row and per-shop billing lock remain held; checkout record and wallet update commit together.
+  if(kind==="credits"&&amount===0){
+   if(!code||quote.discountCents!==quote.baseCents)throw fail(400,"Invalid free credit redemption.");
+   const claim=await c.query("update creatorvex.billing_checkouts set status='credited',updated_at=now() where id=$1 and shop=$2 and status='creating' returning credits",[row.id,req.shop]);
+   if(claim.rowCount!==1)throw fail(409,"Credit redemption could not be confirmed.");
+   const wallet=await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1 and uninstalled_at is null returning credits",[req.shop,claim.rows[0].credits]);
+   if(wallet.rowCount!==1)throw fail(409,"Store account could not be credited.");
+   return {freeCreditsGranted:claim.rows[0].credits};
+  }
   // Commit the local intent even if Shopify's response is ambiguous. Never blindly retry a mutation.
   let result;
   try{
