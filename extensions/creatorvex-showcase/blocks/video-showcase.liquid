@@ -4,8 +4,19 @@
 {% assign video_count = showcase.videos.size | default: 0 %}
 {% assign image_count = showcase.images.size | default: 0 %}
 {% assign media_count = video_count | plus: image_count %}
-{% if product and media_count > 0 %}
-  <section class="cvx-showcase" hidden data-cvx-showcase data-product-id="{{ product.id }}" data-autoplay="{{ display_settings.autoplay }}" data-loop="{{ display_settings.loop }}" data-size="{{ display_settings.size | default: 'compact' }}" data-cvx-design="{{ request.design_mode }}" data-layout="{{ display_settings.layout | default: showcase.layout | escape }}" aria-label="{{ showcase_heading | escape }}" {{ block.shopify_attributes }}>
+{% if product %}
+  {{ 'showcase.css' | asset_url | stylesheet_tag }}
+  <style>
+    .cvx-showcase.cvx-demo{display:block;width:100%;max-width:420px;margin:16px 0;padding:0;box-sizing:border-box}
+    .cvx-showcase.cvx-demo .cvx-track{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:340px}
+    .cvx-showcase.cvx-demo .cvx-preview{display:block;position:relative;width:100%;aspect-ratio:3/4;max-height:150px;overflow:hidden;border-radius:10px;background:#eee}
+    .cvx-showcase.cvx-demo .cvx-preview img{display:block;width:100%;height:100%;object-fit:cover}
+    .cvx-showcase.cvx-demo[data-layout="stories"] .cvx-preview{aspect-ratio:1;border-radius:50%}
+    .cvx-showcase.cvx-demo[data-layout="featured"] .cvx-item:first-child{grid-column:1/-1;max-width:224px}
+    .cvx-showcase.cvx-demo[data-layout="featured"] .cvx-item:first-child .cvx-preview{aspect-ratio:16/9}
+    .cvx-showcase.cvx-demo[hidden],.cvx-showcase[hidden],[data-cvx-plan-note][hidden]{display:none!important}
+  </style>
+  <section class="cvx-showcase" hidden data-cvx-showcase data-cvx-block="{{ block.id | escape }}" data-product-id="{{ product.id }}" data-autoplay="{{ display_settings.autoplay }}" data-loop="{{ display_settings.loop }}" data-size="{{ display_settings.size | default: 'compact' }}" data-cvx-design="{{ request.design_mode }}" data-cvx-layout-override="{{ display_settings.layout | escape }}" data-layout="{{ display_settings.layout | default: showcase.layout | default: block.settings.preview_layout | escape }}" aria-label="{{ showcase_heading | escape }}" {{ block.shopify_attributes }}>
     {% if showcase_heading != blank %}<h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>{% endif %}
     
     <div class="cvx-track" role="list">
@@ -13,7 +24,7 @@
         {% if clip.url != blank %}
           <div class="cvx-item" role="listitem">
             <button type="button" class="cvx-preview" data-cvx-open data-file-id="{{ clip.id | escape }}" data-video="{{ clip.url | escape }}" data-title="{{ clip.title | escape }}" aria-label="Play video {{ forloop.index }}: {{ clip.title | escape }}">
-              {% if clip.poster != blank %}<img data-cvx-src="{{ clip.poster | escape }}" loading="lazy" width="240" height="426" alt="">{% endif %}
+              {% if clip.poster != blank %}<img data-cvx-src="{{ clip.poster | escape }}" loading="lazy" width="240" height="426" alt="">{% elsif product.featured_image %}<img data-cvx-src="{{ product.featured_image | image_url: width: 360 | escape }}" loading="lazy" width="240" height="426" alt="">{% endif %}
               
             </button>
           </div>
@@ -38,24 +49,28 @@
       {% if block.settings.show_product_link %}<button type="button" data-cvx-shop>Back to product options</button>{% endif %}
     </dialog>
   </section>
-{% if request.design_mode %}<p data-cvx-plan-note hidden {{ block.shopify_attributes }}>CreatorVex Pro is required to show this block. Check your plan in CreatorVex.</p>{% endif %}
-{% elsif request.design_mode %}
-  <section class="cvx-showcase" data-layout="{{ block.settings.preview_layout }}" {{ block.shopify_attributes }}>
-    <h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>
-    <p class="cvx-disclosure">Demo preview · publish videos to replace these samples</p>
-    <div class="cvx-track">
-      {% for i in (1..3) %}
-        <div class="cvx-item"><div class="cvx-preview" style="background:linear-gradient(145deg,#d9c9b8,#77695e);display:grid;place-items:center"><span style="font-size:10px;color:white;align-self:end;margin-bottom:8px">Sample {{ i }}</span></div></div>
-      {% endfor %}
-    </div>
-  </section>
+  {% if request.design_mode %}
+    <p data-cvx-plan-note data-cvx-block="{{ block.id | escape }}" hidden>CreatorVex Pro is required to show published media.</p>
+    {% if media_count == 0 %}
+      <section class="cvx-showcase cvx-demo" data-cvx-demo data-cvx-block="{{ block.id | escape }}" data-layout="{{ display_settings.layout | default: block.settings.preview_layout | escape }}" {{ block.shopify_attributes }}>
+        <h2 class="cvx-heading">{{ showcase_heading | escape }}</h2>
+        <p class="cvx-disclosure">Layout preview · add media to this product in CreatorVex</p>
+        <div class="cvx-track">
+          {% for photo in product.images limit: 3 %}
+            <div class="cvx-item"><div class="cvx-preview"><img src="{{ photo | image_url: width: 360 | escape }}" loading="lazy" width="240" height="320" alt="{{ photo.alt | default: product.title | escape }}"></div></div>
+          {% else %}
+            <p class="cvx-disclosure">No product photos available.</p>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+  {% endif %}
 {% endif %}
 {% schema %}
 {
   "name": "CreatorVex Video Showcase",
   "target": "section",
   "enabled_on": {"templates":["product"]},
-  "stylesheet": "showcase.css",
   "javascript": "showcase.js",
   "settings": [
     {"type":"select","id":"preview_layout","label":"Demo preview layout","default":"carousel","options":[{"value":"carousel","label":"Carousel"},{"value":"grid","label":"Grid"},{"value":"featured","label":"Featured"},{"value":"stories","label":"Stories"}]},
