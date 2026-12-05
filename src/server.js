@@ -54,6 +54,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
     await c.query("delete from creatorvex.shop_accounts where shop=$1",[shop]);
   });
   entitlementCache.delete(shop);
+  if(topic==="app/uninstalled"||topic==="shop/redact")ensurePurchasePixel.clear(shop);
   return res.sendStatus(200);
 });
 app.use(express.json({limit:"32kb"}));
@@ -318,11 +319,12 @@ app.get("/api/account",async(req,res)=>{
  await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));await reconcile(req);
  const plan=await walletPlan(req);const balance=await reserve(req.shop,async c=>{await syncMonthlyCredits(c,req.shop,plan);await recoverVideoRefunds(c,req.shop);return walletBalance(c,req.shop,{allowMonthly:plan.available!==false&&plan.pro})});
  res.json({...balance,pro:plan.pro,available:plan.available,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS});
+ if(plan.available!==false&&plan.pro)void ensurePurchasePixel(req);
 });
 installCreators(app,{db,reserve,shopProfile,currentPlan});
 const previewWorker=installPreviews(app,{db,reserve,shopProfile,walletPlan});
 installAnalytics(app,{db,currentPlan});
-installPurchaseTracking(app,{db,currentPlan,admin,textParser:express.text({type:"text/plain",limit:"32kb"})});
+const ensurePurchasePixel=installPurchaseTracking(app,{db,currentPlan,admin,textParser:express.text({type:"text/plain",limit:"32kb"})});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
 installAdminSupport(app,{db,reserve,shopProfile,billingMode});
 installInspiration(app,{db,reserve,shopProfile});
