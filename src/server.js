@@ -3,6 +3,7 @@ import {normalizeStore,installDestination,isEmbeddedEntry} from "./landing.js";
 import {installPreviews,resolvePreviewReference,enqueueConceptPreviews} from "./previews.js";
 import {referencePlan,referenceInstructions,confirmPlan} from "../public/reference-plan.js";
 import {installAnalytics} from "./analytics.js";
+import {installPurchaseTracking,redactPurchaseOrders} from "./purchase-tracking.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo} from "./publish.js";
 import {sendVideoDownload} from "./video-download.js";
@@ -45,7 +46,8 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
   if(mac.length!==supplied.length||!timingSafeEqual(mac,supplied))return res.sendStatus(401);
   const shop=(req.get("X-Shopify-Shop-Domain")||"").toLowerCase(),topic=req.get("X-Shopify-Topic");
   if(!shopPattern.test(shop))return res.sendStatus(400);
-  // No customer or order data is collected. Delete stored product history at shop redact.
+  // Only pseudonymous order attribution is retained. Honor Shopify order redaction.
+  if(topic==="customers/redact"){const body=JSON.parse(req.body.toString("utf8"));await redactPurchaseOrders(db,shop,body.orders_to_redact)}
   if(topic==="app/uninstalled")await reserve(shop,async c=>{await c.query("delete from creatorvex.billing_sessions where shop=$1",[shop]);await c.query("update creatorvex.shop_accounts set uninstalled_at=now(),email=null,store_name=null where shop=$1",[shop])});
   if(topic==="shop/redact")await reserve(shop,async c=>{
     await c.query("delete from creatorvex.concept_sets where shop=$1",[shop]);
@@ -320,6 +322,7 @@ app.get("/api/account",async(req,res)=>{
 installCreators(app,{db,reserve,shopProfile,currentPlan});
 const previewWorker=installPreviews(app,{db,reserve,shopProfile,walletPlan});
 installAnalytics(app,{db,currentPlan});
+installPurchaseTracking(app,{db,currentPlan,admin,textParser:express.text({type:"text/plain",limit:"32kb"})});
 installImagePublishing(app,{db,admin,currentPlan,requirePro});
 installAdminSupport(app,{db,reserve,shopProfile,billingMode});
 installInspiration(app,{db,reserve,shopProfile});

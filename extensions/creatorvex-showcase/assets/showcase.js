@@ -25,6 +25,7 @@
   video.addEventListener("playing",()=>{
    const p=play;if(!p||p.started||!consent())return;
    p.started=true;send(p,"play");
+   try{Promise.resolve(window.Shopify?.analytics?.publish?.("creatorvex:video_play",{playId:p.id,productId:"gid://shopify/Product/"+productId,fileId:p.fileId})).catch(()=>{})}catch{}
    timer=setInterval(async()=>{
     if(play!==p||!root.isConnected||!consent()||p.cart||Date.now()-p.created>300000){stop();return}
     const n=await quantity();if(play!==p||!consent()||n===null||p.cart)return;
