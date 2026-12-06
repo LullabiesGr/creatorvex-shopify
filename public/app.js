@@ -410,9 +410,10 @@ async function openShowcase(job,card){
  const existing=card.querySelector(".cvx-showcase-settings");if(existing){existing.cleanupShowcase?.();existing.remove();return}
  const panel=node("section",null,"cvx-showcase-settings");panel.append(loading("Loading product showcase…"));card.append(panel);
  try{
+  const completedBeforeRead=showcasePublisher.get(job.id)?.result;
   const state=await api("jobs/"+job.id+"/showcase");
   if(!panel.isConnected)return;
-  const info=node("p",state.count+" media item(s) in this product's showcase.");info.setAttribute("role","status");info.setAttribute("aria-live","polite");
+  const info=node("p",(state.added?"Video is added to showcase. ":"")+state.count+" media item(s) in this product's showcase.");info.setAttribute("role","status");info.setAttribute("aria-live","polite");
   const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing. Removing a video from Showcase does not delete its Shopify file or original product gallery media.");
   if(!state.billing?.pro){
    panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month through Shopify.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"),info);
@@ -448,7 +449,8 @@ async function openShowcase(job,card){
   setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, position it in the product media area where your theme supports it, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Publish your video below."));
   panel.replaceChildren(node("h3","Video Showcase"),setup,help,info,add,remove);
   const task=showcasePublisher.get(job.id);
-  if(task?.result&&!state.added)showcasePublisher.clear(job.id); // Shopify is authoritative after reopening.
+  // If publishing finished during this GET, retain the newly verified result rather than the earlier count.
+  if(task?.result&&!state.added&&task.result===completedBeforeRead)showcasePublisher.clear(job.id);
   if(!state.added&&state.publishError)info.textContent=state.publishError;
   else if(!state.added&&state.publishStatus==="processing")info.textContent="Your Shopify video is processing. Resume adding it to the showcase below.";
   panel.cleanupShowcase=showcasePublisher.watch(job.id,renderTask);
