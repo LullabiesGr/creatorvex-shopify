@@ -440,7 +440,7 @@ async function openShowcase(job,card){
   const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing. Removing a video from Showcase does not delete its Shopify file or original product gallery media.");
   if(!state.billing?.pro){
    panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month through Shopify.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"),info);
-   if(state.added){const remove=button("Remove from showcase",async()=>{if(remove.disabled)return;remove.disabled=true;info.textContent="Removing video from showcase…";try{const result=await card.removeShowcase();info.textContent="Removed. "+result.count+" media item(s) in this product's showcase.";remove.hidden=true}catch(e){info.textContent=e.message;remove.disabled=false}},"secondary");panel.removeShowcase=()=>{if(!remove.hidden&&!remove.disabled)return remove.onclick()};panel.append(remove)}
+   if(state.added){const remove=button("Remove from showcase",async()=>{if(remove.disabled)return;remove.disabled=true;info.textContent="Removing video from showcase…";try{const result=await card.removeShowcase();info.textContent="Removed. "+result.count+" media item(s) in this product's showcase.";remove.hidden=true}catch(e){info.textContent=e.message;remove.disabled=false}},"secondary");panel.removeShowcase=()=>{if(!remove.hidden&&!remove.disabled)return remove.click()};panel.append(remove)}
    return;
   }
   let layout=state.layout;
@@ -461,7 +461,7 @@ async function openShowcase(job,card){
    catch(e){info.textContent=e.message;toast(e.message,true)}
    finally{removing=false;add.hidden=state.added;add.disabled=state.added;remove.disabled=!state.added}
   },"secondary");
-  panel.removeShowcase=()=>{if(!remove.disabled)return remove.onclick()};
+  panel.removeShowcase=()=>{if(!remove.disabled)return remove.click()};
   function renderTask(task){
    if(!panel.isConnected||removing)return;
    card.setShowcaseAdded?.(task?.result?true:state.added,!!task?.running);
