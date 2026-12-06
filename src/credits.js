@@ -14,7 +14,7 @@ export async function ensureAccount(c,shop,profile){
  const args=[shop,profile.id,profile.name||null,profile.email||null];
  const created=await c.query("insert into creatorvex.shop_accounts(shop,shopify_id,store_name,email,credits) values($1,$2,$3,$4,$5) on conflict(shop) do nothing returning shop",[...args,WELCOME_CREDITS]);
  if(created.rowCount)await c.query("insert into creatorvex.credit_ledger(shop,kind,delta) values($1,'welcome',$2)",[shop,WELCOME_CREDITS]);
- const {rows:[account]}=await c.query("update creatorvex.shop_accounts set store_name=$3,email=$4,last_seen_at=now(),uninstalled_at=null where shop=$1 and shopify_id=$2 returning credits",args);
+ const {rows:[account]}=await c.query("update creatorvex.shop_accounts set store_name=$3,email=coalesce($4,email),last_seen_at=now(),uninstalled_at=null where shop=$1 and shopify_id=$2 returning credits",args);
  if(!account)throw fail(409,"Shop identity changed. Contact support.");
  // A Shopify reinstall is a new billing session. Never resume approval links from the removed installation.
  if(reinstalled)await c.query("update creatorvex.billing_checkouts set status='canceled',confirmation_ciphertext=null,updated_at=now() where shop=$1 and status in ('creating','pending','abandoned','unknown','active')",[shop]);

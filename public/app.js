@@ -54,6 +54,18 @@ async function startCheckout(kind){
   throw Error("Shopify did not return a checkout link. Refresh your billing status before retrying.");
  }catch(e){status.className="error";status.textContent=e.message;$("billingNotice").textContent=e.message;toast(e.message,true)}finally{billingBusy=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
 }
+async function cancelPro(){
+ if(billingBusy)return;
+ billingBusy=true;$("cancelPlan").disabled=true;$("upgradePlan").disabled=true;$("buyCredits").disabled=true;
+ const status=$("planActionStatus");status.textContent="Switching to Free through Shopify…";
+ try{
+  const result=await api("billing/cancel",{});
+  await openPlans();
+  const message=result.pendingDowngrade?"Shopify is processing your downgrade. Refresh your plan shortly.":"Your Pro subscription was cancelled in Shopify. You are now on Free.";
+  status.textContent=message;if(!result.pendingDowngrade)toast(message);
+ }catch(e){status.textContent=e.message;toast(e.message,true)}
+ finally{billingBusy=false;$("cancelPlan").disabled=false;$("upgradePlan").disabled=false;$("buyCredits").disabled=false}
+}
 async function refreshCredits(){try{const a=await api("account");creditBalance=a.credits;$("creditBalance").textContent=a.credits+" credits";$("walletBreakdown").textContent=a.permanentCredits+" permanent credits · "+a.monthlyCredits+" monthly Pro credits"+(a.monthlyCreditsExpireAt?" · monthly credits expire "+new Date(a.monthlyCreditsExpireAt).toLocaleDateString():"");$("analyticsNav").textContent=a.pro?"Analytics":"Analytics · Pro";return a.credits}catch{creditBalance=null;$("creditBalance").textContent="Credits unavailable";return null}}
 let libraryReference=null;
 let cursor=null,search="",chosen=null,selection=null,epoch=0,jobKey=null,historyTimer=null,models=[],purpose="advertising";
@@ -72,7 +84,7 @@ function mutationFeedback(path,body){
  if(/^(jobs|previews)\/[^/]+\/showcase$/.test(path))return body.action==="remove"?"Removed from showcase":"Showcase layout saved";
  if(/^(jobs|previews)\/[^/]+\/publish$/.test(path))return "Media published";
  if(/^creators\/[^/]+\/delete$/.test(path))return "AI creator deleted";
- if(path==="billing/cancel")return "Subscription canceled";
+ if(path==="billing/cancel")return null;
  if(path==="support/contact")return body.email?"Contact email saved":"Contact email removed";
  if(path==="support"||path==="admin/support/thread")return body.action==="close"?"Conversation closed":"Message sent";
  if(path==="admin/promos")return body.action==="toggle"?"Discount code updated":"Discount code created";
@@ -118,7 +130,7 @@ async function products(append=false){
   }
   if(!$("products").children.length)$("products").append(node("p","No products found."));
   cursor=r.pageInfo.endCursor;$("more").hidden=!r.pageInfo.hasNextPage
- }catch(e){if(current===epoch){notice(e.message,true);if(!append)$("products").replaceChildren(node("p","Unable to load catalog."))}}finally{$("more").disabled=false}
+ }catch(e){if(current===epoch){notice(e.message,true);if(!append)$("products").replaceChildren(node("p","Unable to load catalog: "+e.message),button("Retry catalog",()=>products(),"secondary"))}}finally{$("more").disabled=false}
 }
 function show(section){for(const id of ["productsSection","conceptSection","videoSection"])$(id).hidden=id!==section}
 function modeExample(kind){
@@ -260,7 +272,7 @@ async function generate(i,config){
  if(!selection)return;
  if(!config.confirmedFinalReferences?.length||!config.referencesConfirmed)return;
  if(creditBalance===null||creditBalance<config.expectedCredits){notice("Not enough credits or balance unavailable.",true);return}
- if(!confirm("Generate this "+config.duration+"-second AI video for "+config.expectedCredits+" credits?"))return;
+ // The visible generation button and required reference confirmation already authorize the stated credit cost.
  const current=++epoch;const id=selection.id;jobKey=crypto.randomUUID();show("videoSection");notice();
  $("videoResult").replaceChildren(loading("Preparing the production prompt and submitting your video…"));
  try{const job=await api("jobs",{conceptSetId:id,conceptIndex:i,idempotencyKey:jobKey,...config});await refreshCredits();if(current===epoch)await poll(job.id,current)}
@@ -512,7 +524,7 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);libraryReference=null;$("libraryProductSelection").style.display="none";$("publicLibraryPage").hidden=true;$("publicLibraryContent").replaceChildren();$("history").hidden=true;$("studio").hidden=false;$("creatorsPage").hidden=true;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>resetPromo("credits");for(const [kind,id] of [["pro","applyProPromo"],["credits","applyCreditsPromo"]]){$(id).onclick=()=>checkPromo(kind).catch(()=>{});promoFields(kind)[0].oninput=()=>resetPromo(kind)};$("cancelPlan").onclick=async()=>{if(billingBusy||!confirm("Cancel CreatorVex Pro? The showcase will stop displaying; your videos and credits remain."))return;billingBusy=true;try{await api("billing/cancel",{});await openPlans()}catch(e){$("billingNotice").textContent=e.message}finally{billingBusy=false}};if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
+$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>resetPromo("credits");for(const [kind,id] of [["pro","applyProPromo"],["credits","applyCreditsPromo"]]){$(id).onclick=()=>checkPromo(kind).catch(()=>{});promoFields(kind)[0].oninput=()=>resetPromo(kind)};$("cancelPlan").onclick=cancelPro;if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
 
 const showcaseLabels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
 const showcaseDemo=[{poster:"/static/cvx-product.svg",title:"Product detail"},{poster:"/static/cvx-scene.svg",title:"Lifestyle creative"},{poster:"/static/cvx-product.svg",title:"Product hero"}];

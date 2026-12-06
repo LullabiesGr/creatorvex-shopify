@@ -44,3 +44,28 @@ test("billing uses app-level offline authorization for dev and live shops",async
  const cancel=source.slice(source.indexOf('app.post("/api/billing/cancel"'),source.indexOf('app.get("/api/account"'));
  assert.match(cancel,/await billingAdmin\(req,"mutation/);
 });
+
+test("review downgrade has a visible action, no native browser confirm, and verifies Shopify",()=>{
+ const source=readFileSync(new URL("../src/server.js",import.meta.url),"utf8");
+ const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+ const client=app.slice(app.indexOf("async function cancelPro("),app.indexOf("async function refreshCredits("));
+ assert.doesNotMatch(client,/confirm\(/);
+ assert.match(client,/api\("billing\/cancel",\{\}\)/);
+ assert.match(client,/pendingDowngrade/);
+ assert.match(app,/\$\("cancelPlan"\)\.onclick=cancelPro/);
+ const route=source.slice(source.indexOf('app.post("/api/billing/cancel"'),source.indexOf('app.get("/api/account"'));
+ assert.match(route,/appSubscriptionCancel/);
+ assert.match(route,/await currentPlan\(req\)/);
+ assert.match(route,/pendingDowngrade:plan\.pro/);
+});
+test("fresh installation and catalog use authenticated app-level scopes",()=>{
+ const source=readFileSync(new URL("../src/server.js",import.meta.url),"utf8");
+ const catalog=source.slice(source.indexOf('app.get("/api/products"'),source.indexOf("async function reserve("));
+ assert.match(catalog,/await billingAdmin\(req,/);
+ const token=source.slice(source.indexOf("async function offlineToken("),source.indexOf("async function billingAccess("));
+ assert.match(token,/if\(!account&&!req\)/);
+ assert.match(token,/profileWithToken\(shop,result\.access_token\)/);
+ assert.ok(token.indexOf("await ensureAccount(c,shop,profile)")<token.indexOf('insert into creatorvex.billing_sessions'));
+ const profile=source.slice(source.indexOf("async function shopProfile("),source.indexOf("async function billingMode("));
+ assert.match(profile,/billingAccess\(req\)/);
+});

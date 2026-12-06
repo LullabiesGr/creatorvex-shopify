@@ -122,7 +122,7 @@ async function admin(req,query,variables){
 }
 async function graphqlWithToken(shop,access_token,query,variables){
   const r=await jsonRequest("https://"+shop+"/admin/api/"+(process.env.SHOPIFY_API_VERSION||"2026-10")+"/graphql.json",{method:"POST",headers:{"Content-Type":"application/json","X-Shopify-Access-Token":access_token},body:JSON.stringify({query,variables})},10000);
-  if(r.errors?.length||!r.data){const codes=(r.errors||[]).map(e=>String(e.extensions?.code||"UNKNOWN").replace(/[^A-Z0-9_]/gi,"").slice(0,40));console.warn("Shopify Admin GraphQL rejected request",codes.join(",")||"NO_DATA");throw fail(502,"Shopify could not verify the request. Retry or contact support.")}
+  if(r.errors?.length||!r.data){const codes=(r.errors||[]).map(e=>String(e.extensions?.code||"UNKNOWN").replace(/[^A-Z0-9_]/gi,"").slice(0,40));console.warn("Shopify Admin GraphQL rejected request",shop,codes.join(",")||"NO_DATA");throw fail(codes.includes("ACCESS_DENIED")?403:502,codes.includes("ACCESS_DENIED")?"Shopify denied access to this resource. Check the app permissions and reopen CreatorVex.":"Shopify could not verify the request. Retry or contact support.")}
   return r.data;
 }
 const showcaseDefaults={autoplay:false,loop:true,heading:"See it in action",size:"compact",layout:"carousel"};
@@ -157,7 +157,7 @@ function cleanProduct(p){
 app.get("/api/products",async(req,res)=>{
   const after=typeof req.query.after==="string"?req.query.after:null;
   const query=typeof req.query.q==="string"?req.query.q.slice(0,120):null;
-  const data=await admin(req,"query($after:String,$q:String){products(first:24,after:$after,query:$q){nodes{"+productFields+"}pageInfo{hasNextPage endCursor}}}",{after,q:query});
+  const data=await billingAdmin(req,"query($after:String,$q:String){products(first:24,after:$after,query:$q){nodes{"+productFields+"}pageInfo{hasNextPage endCursor}}}",{after,q:query});
   res.json({products:data.products.nodes.map(cleanProduct),pageInfo:data.products.pageInfo});
 });
 async function reserve(shop,fn){
@@ -165,8 +165,15 @@ async function reserve(shop,fn){
   try{await client.query("begin");await client.query("select pg_advisory_xact_lock(726613, 1)");await client.query("select pg_advisory_xact_lock(hashtext($1))",[shop]);const result=await fn(client);await client.query("commit");return result}
   catch(e){await client.query("rollback");throw e}finally{client.release()}
 }
+// Shop identity and catalog reads are installation-level, using the app's granted scopes.
+// Keep merchant-specific mutations on the online Admin API and the owner-only checks unchanged.
+async function profileWithToken(shop,token){
+ const minimal="query { shop { id name myshopifyDomain plan { partnerDevelopment } } }";
+ try{return (await graphqlWithToken(shop,token,"query { shop { id name email myshopifyDomain plan { partnerDevelopment } } }",{})).shop}
+ catch(e){if(e.statusCode!==502&&e.statusCode!==403&&e.httpStatus!==403)throw e;return (await graphqlWithToken(shop,token,minimal,{})).shop}
+}
 async function shopProfile(req){
- if(!req.shopProfilePromise)req.shopProfilePromise=admin(req,"query { shop { id name email myshopifyDomain plan { partnerDevelopment } } }",{}).then(d=>d.shop);
+ if(!req.shopProfilePromise)req.shopProfilePromise=billingAccess(req).then(token=>profileWithToken(req.shop,token));
  return req.shopProfilePromise;
 }
 async function billingMode(req){return billingTest(await billingAdmin(req,"query { shop { plan { partnerDevelopment } } }",{}))}
@@ -177,9 +184,9 @@ async function billingLock(shop,fn){
 // Shopify expiring offline tokens; serialized refresh with encrypted storage.
 async function offlineToken(shop,req=null){
  return billingLock(shop,async c=>{
-  const {rows:[account]}=await c.query("select shop from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);if(!account)throw fail(403,"Store is not installed.");
+  const {rows:[account]}=await c.query("select shop from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[shop]);if(!account&&!req)throw fail(403,"Store is not installed.");
   const {rows:[row]}=await c.query("select * from creatorvex.billing_sessions where shop=$1",[shop]);
-  let saved=null;try{if(row)saved=decrypt(row.token_ciphertext,shop,billingSecret())}catch{}
+  let saved=null;try{if(account&&row)saved=decrypt(row.token_ciphertext,shop,billingSecret())}catch{}
   if(saved&&new Date(row.expires_at).getTime()>Date.now()+60000)return saved.access_token;
   const exchangeOffline=()=>{if(!req)throw fail(503,"Reopen CreatorVex from Shopify Admin to renew access.");return {grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",subject_token:req.token,subject_token_type:"urn:ietf:params:oauth:token-type:id_token",requested_token_type:"urn:shopify:params:oauth:token-type:offline-access-token",expiring:1}};
   const tokenRequest=body=>jsonRequest("https://"+shop+"/admin/oauth/access_token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id:process.env.SHOPIFY_API_KEY.trim(),client_secret:billingSecret(),...body})},10000);
@@ -188,6 +195,13 @@ async function offlineToken(shop,req=null){
    try{result=await tokenRequest({grant_type:"refresh_token",refresh_token:saved.refresh_token})}catch(e){if(!req)throw e;result=await tokenRequest(exchangeOffline())}
   }else result=await tokenRequest(exchangeOffline());
   if(!result.access_token||!result.refresh_token||!Number.isFinite(result.expires_in)||!Number.isFinite(result.refresh_token_expires_in))throw fail(503,"Shopify did not return an expiring offline token.");
+  // A fresh authenticated installation must not depend on an online staff token.
+  // Verify Shopify's shop identity before creating the account required by the session FK.
+  if(!account){
+   const profile=await profileWithToken(shop,result.access_token);
+   await c.query("select pg_advisory_xact_lock(hashtext($1))",[shop]);
+   await ensureAccount(c,shop,profile);
+  }
   await c.query("insert into creatorvex.billing_sessions(shop,token_ciphertext,expires_at,refresh_expires_at) values($1,$2,$3,$4) on conflict(shop) do update set token_ciphertext=excluded.token_ciphertext,expires_at=excluded.expires_at,refresh_expires_at=excluded.refresh_expires_at,updated_at=now()",[shop,encrypt({access_token:result.access_token,refresh_token:result.refresh_token},shop,billingSecret()),new Date(Date.now()+result.expires_in*1000),new Date(Date.now()+result.refresh_token_expires_in*1000)]);
   return result.access_token
  });
@@ -195,11 +209,7 @@ async function offlineToken(shop,req=null){
 // Billing is app-level, not tied to the staff member's online Admin API permissions.
 // The authenticated Shopify session still determines the shop; Shopify hosts charge approval.
 async function billingAccess(req){
- if(!req.billingAccessPromise)req.billingAccessPromise=(async()=>{
-  const {rows:[account]}=await db.query("select shop from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[req.shop]);
-  if(!account){const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile))}
-  return offlineToken(req.shop,req);
- })();
+ if(!req.billingAccessPromise)req.billingAccessPromise=offlineToken(req.shop,req);
  return req.billingAccessPromise;
 }
 async function billingAdmin(req,query,variables){
@@ -331,10 +341,23 @@ app.post("/api/billing/start",async(req,res)=>{
  res.json(checkout)
 });
 app.post("/api/billing/cancel",async(req,res)=>{
- const state=await currentPlan(req);if(!state.pro)return res.json({pro:false});
+ const state=await currentPlan(req);
+ if(!state.pro){await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));return res.json({...state,cancelled:true})}
+ console.info("Billing downgrade requested",{shop:req.shop,test:state.test});
  const data=await billingAdmin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:true){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
- if(data.appSubscriptionCancel?.userErrors?.length||!data.appSubscriptionCancel?.appSubscription?.id)throw fail(502,"Shopify could not confirm cancellation.");
- entitlementCache.delete(req.shop);await reconcile(req);const plan=await currentPlan(req);await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,plan));res.json(plan)
+ const result=data.appSubscriptionCancel;
+ if(result?.userErrors?.length||result?.appSubscription?.id!==state.subscriptionId){
+  const reason=String(result?.userErrors?.[0]?.message||"Shopify could not confirm cancellation.").slice(0,300);
+  console.warn("Billing downgrade rejected",{shop:req.shop,reason});throw fail(502,reason);
+ }
+ entitlementCache.delete(req.shop);
+ // Shopify may briefly return the old active subscription. Report pending, never claim Free until verified.
+ let plan=await currentPlan(req);
+ for(let i=0;plan.pro&&i<3;i++){await new Promise(r=>setTimeout(r,500));plan=await currentPlan(req)}
+ await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,plan));
+ await reconcile(req).catch(e=>console.warn("Billing downgrade reconciliation deferred",{shop:req.shop,code:e.statusCode||e.httpStatus||"error"}));
+ console.info("Billing downgrade result",{shop:req.shop,shopifyStatus:result.appSubscription.status,pro:plan.pro});
+ res.json({...plan,cancelled:!plan.pro,pendingDowngrade:plan.pro})
 });
 app.get("/api/account",async(req,res)=>{
  const profile=await shopProfile(req);
@@ -355,7 +378,7 @@ installRecreate(app,{db,reserve,shopProfile,walletPlan,ownerProfile:async req=>{
  return (await graphqlWithToken(req.shop,token,"{ shop { id myshopifyDomain } }",{})).shop;
 },liveProduct:async(req,id)=>{
  if(typeof id!=="string"||!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw fail(400,"Invalid product.");
- const {product}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
+ const {product}=await billingAdmin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
  if(!product)throw fail(404,"Product unavailable.");
  return cleanProduct(product);
 }});
@@ -375,7 +398,7 @@ app.post("/api/concepts",async(req,res)=>{
    const {rows:recent}=await db.query("select concepts from creatorvex.concept_sets where shop=$1 and product->>\x27id\x27=$2 and purpose=$3 and id<>$4 and concepts is not null and jsonb_typeof(concepts)=\x27array\x27 and jsonb_array_length(case when jsonb_typeof(concepts)=\x27array\x27 then concepts else \x27[]\x27::jsonb end)=4 order by created_at desc,id desc limit 5",[req.shop,id,purpose,row.id]);
    exclusions=historyConcepts([row.concepts,...recent.map(r=>r.concepts)]);
   }
-  const {product:p}=await admin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
+  const {product:p}=await billingAdmin(req,"query($id:ID!){product(id:$id){"+productFields+"}}",{id});
   if(!p)throw fail(404,"Product not found.");
   const product=cleanProduct(p);if(!product.images.length)throw fail(400,"This product needs at least one Shopify-hosted photo.");if(purpose==="ugc"){const c=previous?previous.product.creator:req.body?.creator,options=ugcOptions(c);const avatar=await resolveCreator(db,req.shop,c.id);product.creator={id:avatar.id,name:avatar.name,gender:avatar.gender,age:avatar.age,image_url:avatar.image_url,...options};}
   const setId=await reserve(req.shop,async c=>{
@@ -405,7 +428,7 @@ app.post("/api/creations/reuse",async(req,res)=>{
   :"select c.id,c.product,c.purpose,c.concepts,p.concept_index,p.id as preview_id from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.id=$1 and p.shop=$2 and p.status='completed' and p.image_bytes is not null";
  const {rows:[source]}=await db.query(query,[id,req.shop]);
  if(!source||!source.concepts?.[source.concept_index]||!PURPOSES.includes(source.purpose))throw fail(404,"Creation unavailable.");
- const {product:live}=await admin(req,"query($id:ID!){product(id:$id){id}}",{id:source.product.id});
+ const {product:live}=await billingAdmin(req,"query($id:ID!){product(id:$id){id}}",{id:source.product.id});
  if(!live)throw fail(404,"The original product is no longer available.");
  // Reuse the saved concept and exact existing preview; no duplicate assets, credits or AI requests.
  // Refresh expired creator signatures in the original set under the wallet transaction lock.
@@ -588,8 +611,8 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
 
 app.use((err,req,res,next)=>{
   if(res.headersSent)return next(err);
-  const code=Number.isInteger(err.statusCode)&&err.statusCode>=400&&err.statusCode<600?err.statusCode:500;
-  console.error("Request failed",req.method,req.path,code,err?.httpStatus||err?.code||err?.name||"error");
+  const code=Number.isInteger(err.statusCode)&&err.statusCode>=400&&err.statusCode<600?err.statusCode:err.httpStatus===401||err.httpStatus===403?403:err.httpStatus?502:500;
+  console.error("Request failed",req.method,req.path,code,err?.httpStatus||err?.code||err?.name||"error",req.shop||"unauthenticated");
   res.status(code).json({error:code===500?"Something went wrong. Please try again.":err.message})
 });
 // Reconcile submitted videos even if the merchant closes the app. No retries of generation itself.
