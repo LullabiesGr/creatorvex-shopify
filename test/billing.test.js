@@ -69,3 +69,12 @@ test("fresh installation and catalog use authenticated app-level scopes",()=>{
  const profile=source.slice(source.indexOf("async function shopProfile("),source.indexOf("async function billingMode("));
  assert.match(profile,/billingAccess\(req\)/);
 });
+
+test("explicit downgrade uses no proration and records only verified cancellation",()=>{
+ const source=readFileSync(new URL("../src/server.js",import.meta.url),"utf8");
+ const route=source.slice(source.indexOf('app.post("/api/billing/cancel"'),source.indexOf('app.get("/api/account"'));
+ assert.match(route,/appSubscriptionCancel\(id:\$id,prorate:false\)/);
+ assert.match(route,/if\(result\.appSubscription\.status==="CANCELLED"\)/);
+ assert.match(route,/non_prorated_cancelled_at=coalesce/);
+ assert.match(route,/await syncMonthlyCredits\(c,req.shop,plan\)/);
+});

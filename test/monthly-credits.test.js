@@ -6,4 +6,15 @@ test("monthly grant uses overlapping period guard and database expiry; unavailab
 
 test("development and production follow identical trial and grant boundaries",()=>{const p={...sub,test:true};const trialEnd=Date.parse("2026-12-08T10:00:00Z");const trialLive={...sub,currentPeriodEnd:"2026-12-08T10:00:00Z"};assert.equal(developmentPeriod(p,trialEnd-1),null);assert.equal(billablePeriod(trialLive,trialEnd-1),null);assert.deepEqual(developmentPeriod(p,trialEnd),billablePeriod(sub,trialEnd));const next=trialEnd+30*86400000;assert.deepEqual(developmentPeriod(p,next),billablePeriod({...sub,currentPeriodEnd:"2027-02-06T10:00:00Z"},next));assert.equal(billablePeriod(sub,next),null);for(const invalid of [{...p,test:false},{...p,pro:false},{...p,available:false},{...p,subscriptionCreatedAt:"bad"},{...p,subscriptionId:"bad"},{...p,currentPeriodEnd:null},{...p,currentPeriodEnd:"bad"}])assert.equal(developmentPeriod(invalid,trialEnd),null);});
 test("no-trial approved test and live subscriptions receive the same first period",()=>{const now=Date.parse("2026-12-01T10:01:00Z");const p={...sub,trialDays:0,currentPeriodEnd:"2026-12-31T10:00:00Z"};assert.deepEqual(developmentPeriod({...p,test:true},now),billablePeriod(p,now));});
-test("test grants use an isolated mode and overlap guard, so retry and resubscription cannot refill a cycle",async()=>{const calls=[];const c={query:async(sql,args)=>calls.push({sql,args})};await syncMonthlyCredits(c,"shop",{...sub,test:true,trialDays:0,subscriptionCreatedAt:new Date(Date.now()-1000).toISOString(),currentPeriodEnd:new Date(Date.now()-1000+30*86400000).toISOString()});assert.equal(calls.length,2);assert.match(calls[0].sql,/test<>\$2/);assert.equal(calls[0].args[1],true);assert.match(calls[1].sql,/test=\$6 and period_end>/);assert.equal(calls[1].args[4],80);assert.equal(calls[1].args[5],true);});
+test("test grants use an isolated mode and protect the same subscription cycle from refill",async()=>{const calls=[];const c={query:async(sql,args)=>calls.push({sql,args})};await syncMonthlyCredits(c,"shop",{...sub,test:true,trialDays:0,subscriptionCreatedAt:new Date(Date.now()-1000).toISOString(),currentPeriodEnd:new Date(Date.now()-1000+30*86400000).toISOString()});assert.equal(calls.length,2);assert.match(calls[0].sql,/test<>\$2/);assert.equal(calls[0].args[1],true);assert.match(calls[1].sql,/test=\$6 and period_end>/);assert.equal(calls[1].args[4],80);assert.equal(calls[1].args[5],true);});
+
+test("overlap guard preserves same subscription idempotency and requires confirmed live cancellation",async()=>{
+ const calls=[];const c={query:async(sql,args)=>calls.push({sql,args})};
+ const now=Date.now()-2000;const plan={...sub,trialDays:0,subscriptionCreatedAt:new Date(now).toISOString(),currentPeriodEnd:new Date(now+30*86400000).toISOString()};
+ await syncMonthlyCredits(c,"shop",plan);
+ const sql=calls[1].sql;
+ assert.match(sql,/subscription_id=\$2 or revoked_at is null/);
+ assert.match(sql,/period_start >= \$3/);
+ assert.match(sql,/not \$6::boolean and \(non_prorated_cancelled_at is null/);
+ assert.match(sql,/on conflict do nothing/);
+});

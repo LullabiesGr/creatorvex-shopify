@@ -344,7 +344,7 @@ app.post("/api/billing/cancel",async(req,res)=>{
  const state=await currentPlan(req);
  if(!state.pro){await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));return res.json({...state,cancelled:true})}
  console.info("Billing downgrade requested",{shop:req.shop,test:state.test});
- const data=await billingAdmin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:true){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
+ const data=await billingAdmin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:false){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
  const result=data.appSubscriptionCancel;
  if(result?.userErrors?.length||result?.appSubscription?.id!==state.subscriptionId){
   const reason=String(result?.userErrors?.[0]?.message||"Shopify could not confirm cancellation.").slice(0,300);
@@ -354,7 +354,13 @@ app.post("/api/billing/cancel",async(req,res)=>{
  // Shopify may briefly return the old active subscription. Report pending, never claim Free until verified.
  let plan=await currentPlan(req);
  for(let i=0;plan.pro&&i<3;i++){await new Promise(r=>setTimeout(r,500));plan=await currentPlan(req)}
- await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,plan));
+ await reserve(req.shop,async c=>{
+  // Only Shopify-confirmed explicit non-prorated cancellations unlock a new overlapping live cycle.
+  if(result.appSubscription.status==="CANCELLED"){
+   await c.query("update creatorvex.pro_credit_grants set non_prorated_cancelled_at=coalesce(non_prorated_cancelled_at,now()) where shop=$1 and subscription_id=$2 and test=$3 and period_end>now()",[req.shop,state.subscriptionId,state.test]);
+  }
+  await syncMonthlyCredits(c,req.shop,plan);
+ });
  await reconcile(req).catch(e=>console.warn("Billing downgrade reconciliation deferred",{shop:req.shop,code:e.statusCode||e.httpStatus||"error"}));
  console.info("Billing downgrade result",{shop:req.shop,shopifyStatus:result.appSubscription.status,pro:plan.pro});
  res.json({...plan,cancelled:!plan.pro,pendingDowngrade:plan.pro})

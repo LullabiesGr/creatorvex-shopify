@@ -35,8 +35,11 @@ export async function syncMonthlyCredits(c,shop,plan){
  if(typeof plan.test!=="boolean")return;
  await c.query("update creatorvex.pro_credit_grants set revoked_at=now(),remaining=0 where shop=$1 and test<>$2 and period_end>now() and revoked_at is null",[shop,plan.test]);
  const p=plan.test?developmentPeriod(plan):billablePeriod(plan);if(!p)return;
- // No catch-up grants, no overlapping grants even if the shop cancels/resubscribes.
- await c.query("insert into creatorvex.pro_credit_grants(shop,subscription_id,period_start,period_end,remaining,allocated_credits,test) select $1,$2,$3,$4,$5,$5,$6 where $3::timestamptz<=now() and $4::timestamptz>now() and not exists(select 1 from creatorvex.pro_credit_grants where shop=$1 and test=$6 and period_end>$3::timestamptz and period_start<$4::timestamptz) on conflict do nothing",[shop,p.subscriptionId,p.start,p.end,MONTHLY_PRO_CREDITS,plan.test]);
+ // A new verified billing cycle can follow an explicitly cancelled subscription.
+ // Never refill the same subscription's overlapping cycle, stack unrevoked grants,
+ // accept a stale period, or treat an uninstall/unknown cancellation as a new live charge.
+ // Test subscriptions may exercise the same reset without risking actual refunds.
+ await c.query("insert into creatorvex.pro_credit_grants(shop,subscription_id,period_start,period_end,remaining,allocated_credits,test) select $1,$2,$3,$4,$5,$5,$6 where $3::timestamptz<=now() and $4::timestamptz>now() and not exists(select 1 from creatorvex.pro_credit_grants where shop=$1 and test=$6 and period_end>$3::timestamptz and period_start<$4::timestamptz and (subscription_id=$2 or revoked_at is null or period_start >= $3::timestamptz or (not $6::boolean and (non_prorated_cancelled_at is null or non_prorated_cancelled_at > $3::timestamptz + interval '1 second')))) on conflict do nothing",[shop,p.subscriptionId,p.start,p.end,MONTHLY_PRO_CREDITS,plan.test]);
 }
 export async function walletBalance(c,shop,{allowMonthly=true}={}){
  const {rows:[r]}=await c.query("select a.credits as permanent_credits,coalesce(g.remaining,0)::int as monthly_credits,g.period_end from creatorvex.shop_accounts a left join lateral (select remaining,period_end from creatorvex.pro_credit_grants where shop=a.shop and period_start<=now() and period_end>now() and revoked_at is null and $2 order by period_end desc limit 1) g on true where a.shop=$1",[shop,allowMonthly]);
