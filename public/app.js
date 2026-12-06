@@ -17,9 +17,12 @@ const money=c=>"$"+(c/100).toFixed(2);
 function openShopifyApproval(value){
  const url=new URL(value);
  if(url.protocol!=="https:"||!/(^|\.)(shopify\.com|myshopify\.com)$/.test(url.hostname))throw Error("Shopify returned an invalid approval link.");
- const opened=window.open(url.toString(),"_top");
- if(opened)return;
- const link=document.createElement("a");link.href=url.toString();link.target="_top";link.rel="noopener";link.hidden=true;document.body.appendChild(link);link.click();setTimeout(()=>link.remove(),0);
+ // Keep a visible, user-activated top-frame link if automatic navigation is blocked.
+ const notice=$("billingNotice");
+ notice.textContent="Continue in Shopify to approve your charge. ";
+ const link=document.createElement("a");link.href=url.toString();link.target="_top";link.rel="noopener";link.textContent="Open Shopify approval";
+ notice.appendChild(link);
+ try{window.open(url.toString(),"_top")}catch{ /* The link remains available. */ }
 }
 const promoFields=kind=>kind==="pro"?[$("proPromo"),$("proPromoStatus")]:[$("creditsPromo"),$("creditsPromoStatus")];
 let promoRevision={pro:0,credits:0};

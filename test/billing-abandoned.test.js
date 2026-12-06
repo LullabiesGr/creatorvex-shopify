@@ -9,7 +9,7 @@ async function reconcileWith({stored=row,remote=charge,abandonPro=true,failRead=
  const changes=[];
  const db={query:async(sql,params)=>{if(sql.startsWith("select"))return {rows:[stored]};changes.push({sql,params});return {rowCount:1}}};
  const admin=async()=>{if(failRead)throw Error("network");return {node:remote}};
- const reconcile=new Function("db","admin","purchaseQuery","billingMode","PRO_PLAN","verifiedPurchase","reserve",reconcileCode+";return reconcile")(db,admin,"query",()=>false,"CreatorVex Pro",()=>false,()=>{throw Error("Unexpected wallet write")});
+ const reconcile=new Function("db","billingAdmin","purchaseQuery","billingMode","PRO_PLAN","verifiedPurchase","reserve",reconcileCode+";return reconcile")(db,admin,"query",()=>false,"CreatorVex Pro",()=>false,()=>{throw Error("Unexpected wallet write")});
  await reconcile({shop:row.shop},{abandonPro});return changes;
 }
 test("returning to billing releases only verified pending Pro approval, without deleting Shopify ID",async()=>{

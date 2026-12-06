@@ -18,7 +18,29 @@ test("billing launches Shopify approval directly and uses the deployed callback 
  const flow=app.slice(app.indexOf("async function startCheckout"),app.indexOf("async function refreshCredits"));
  assert.match(server,/process\.env\.APP_URL\|\|process\.env\.SHOPIFY_APP_URL/);
  assert.match(server,/replacementBehavior:\$replacement/);
- assert.match(server,/replacement:"APPLY_IMMEDIATELY"/);
+ assert.match(server,/replacement:"STANDARD"/);
  assert.doesNotMatch(flow,/confirm\(/);
  assert.match(flow,/openShopifyApproval\(result\.confirmationUrl\)/);
+});
+
+test("billing uses app-level offline authorization for dev and live shops",async()=>{
+ const source=readFileSync(new URL("../src/server.js",import.meta.url),"utf8");
+ const code=source.slice(source.indexOf("async function billingAccess("),source.indexOf("async function currentPlan("));
+ for(const testMode of [true,false]){
+  const calls=[];
+  const db={query:async(sql,params)=>({rows:[{shop:params[0]}]})};
+  const offlineToken=async(shop,req)=>{calls.push(["offline",shop]);return "offline-token"};
+  const graphqlWithToken=async(shop,token,query,variables)=>{calls.push(["graphql",shop,token,query,variables]);return {shop:{plan:{partnerDevelopment:testMode}}}};
+  const billingAdmin=new Function("db","shopProfile","reserve","ensureAccount","offlineToken","graphqlWithToken",code+";return billingAdmin")(db,()=>{throw Error("Unexpected profile lookup")},()=>{throw Error("Unexpected account creation")},()=>{},offlineToken,graphqlWithToken);
+  const req={shop:"example.myshopify.com"};
+  const responses=await Promise.all([billingAdmin(req,"shop plan",{}),billingAdmin(req,"subscription mutation",{test:testMode})]);
+  assert.equal(billingTest(responses[0]),testMode);
+  assert.equal(calls.filter(x=>x[0]==="offline").length,1);
+  assert.ok(calls.filter(x=>x[0]==="graphql").every(x=>x[2]==="offline-token"));
+ }
+ const start=source.slice(source.indexOf('app.post("/api/billing/start"'),source.indexOf('app.post("/api/billing/cancel"'));
+ assert.ok(start.indexOf("await billingAccess(req)")<start.indexOf("const checkout=await billingLock"));
+ assert.match(start,/await billingAdmin\(req,"mutation/);
+ const cancel=source.slice(source.indexOf('app.post("/api/billing/cancel"'),source.indexOf('app.get("/api/account"'));
+ assert.match(cancel,/await billingAdmin\(req,"mutation/);
 });

@@ -169,7 +169,7 @@ async function shopProfile(req){
  if(!req.shopProfilePromise)req.shopProfilePromise=admin(req,"query { shop { id name email myshopifyDomain plan { partnerDevelopment } } }",{}).then(d=>d.shop);
  return req.shopProfilePromise;
 }
-async function billingMode(req){return billingTest({shop:await shopProfile(req)})}
+async function billingMode(req){return billingTest(await billingAdmin(req,"query { shop { plan { partnerDevelopment } } }",{}))}
 const billingSecret=()=>process.env.SHOPIFY_API_SECRET.trim();
 async function billingLock(shop,fn){
  const c=await db.connect();try{await c.query("begin");await c.query("set local lock_timeout='12s'");await c.query("select pg_advisory_xact_lock(726614,hashtext($1))",[shop]);const result=await fn(c);await c.query("commit");return result}catch(e){await c.query("rollback");throw e}finally{c.release()}
@@ -192,8 +192,22 @@ async function offlineToken(shop,req=null){
   return result.access_token
  });
 }
+// Billing is app-level, not tied to the staff member's online Admin API permissions.
+// The authenticated Shopify session still determines the shop; Shopify hosts charge approval.
+async function billingAccess(req){
+ if(!req.billingAccessPromise)req.billingAccessPromise=(async()=>{
+  const {rows:[account]}=await db.query("select shop from creatorvex.shop_accounts where shop=$1 and uninstalled_at is null",[req.shop]);
+  if(!account){const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile))}
+  return offlineToken(req.shop,req);
+ })();
+ return req.billingAccessPromise;
+}
+async function billingAdmin(req,query,variables){
+ const accessToken=await billingAccess(req);
+ return graphqlWithToken(req.shop,accessToken,query,variables);
+}
 async function currentPlan(req){
- const data=await admin(req,subscriptionQuery,{});
+ const data=await billingAdmin(req,subscriptionQuery,{});
  const state=planFromSubscription(activePro(data,{allowTest:billingTest(data)}));
  return state;
 }
@@ -211,7 +225,7 @@ async function reconcile(req,{abandonPro=false,test}={}){
  const mode=test??await billingMode(req);
  const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','abandoned','active') and charge_id is not null order by case when status='pending' then 0 when status='abandoned' then 1 else 2 end,created_at desc limit 50",[req.shop,mode]);
  for(const row of rows){
-  let charge;try{charge=(await admin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
+  let charge;try{charge=(await billingAdmin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
   if(!charge||charge.id!==row.charge_id||charge.test!==row.test)continue;
   // Returning to billing abandons the local approval attempt, not the Shopify subscription.
   // Keep the charge ID and encrypted link so late approvals remain reconcilable and the same offer can be resumed.
@@ -259,6 +273,8 @@ app.post("/api/billing/start",async(req,res)=>{
  const test=await billingMode(req);
  await reconcile(req,{abandonPro:kind==="pro",test});
  if(kind==="pro"&&(await currentPlan(req)).pro)return res.json({alreadyActive:true});
+ // Resolve the offline token before taking the checkout lock: offlineToken uses the same lock.
+ await billingAccess(req);
  const checkout=await billingLock(req.shop,async c=>{
   const {rows:[pending]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind=$2 and test=$3 and status in ('creating','pending','unknown') order by created_at desc limit 1",[req.shop,kind,test]);
   if(pending){
@@ -290,15 +306,15 @@ app.post("/api/billing/start",async(req,res)=>{
   let result;
   try{
    if(kind==="pro"){
-    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$replacement:AppSubscriptionReplacementBehavior!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,replacementBehavior:$replacement,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:TRIAL_DAYS,replacement:"APPLY_IMMEDIATELY",items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
+    const data=await billingAdmin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$replacement:AppSubscriptionReplacementBehavior!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,replacementBehavior:$replacement,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:TRIAL_DAYS,replacement:"STANDARD",items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
     result=data.appSubscriptionCreate;
    }else{
-    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
+    const data=await billingAdmin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
     result=data.appPurchaseOneTimeCreate;
    }
    if(result?.userErrors?.length&&!result?.appSubscription?.id&&!result?.appPurchaseOneTime?.id){
     const reason=String(result.userErrors[0]?.message||"Shopify rejected the checkout.").slice(0,300);
-    console.warn("Shopify checkout rejected",kind,reason);
+    console.warn("Shopify checkout rejected",{shop:req.shop,kind,test,reason});
     await c.query("update creatorvex.billing_checkouts set status='declined',updated_at=now() where id=$1",[row.id]);return {error:"Shopify could not start checkout: "+reason};
    }
    const id=kind==="pro"?result?.appSubscription?.id:result?.appPurchaseOneTime?.id;
@@ -307,7 +323,7 @@ app.post("/api/billing/start",async(req,res)=>{
    await c.query("update creatorvex.billing_checkouts set charge_id=$2,confirmation_ciphertext=$3,status='pending',updated_at=now() where id=$1",[row.id,id,encrypt(url,req.shop,billingSecret())]);
    return {confirmationUrl:url};
   }catch(error){
-   console.warn("Shopify checkout result unavailable",kind,error?.httpStatus||error?.statusCode||error?.code||"checkout_error");
+   console.warn("Shopify checkout result unavailable",{shop:req.shop,kind,test,code:error?.httpStatus||error?.statusCode||error?.code||"checkout_error"});
    await c.query("update creatorvex.billing_checkouts set status='unknown',updated_at=now() where id=$1",[row.id]);return {error:"Checkout could not be confirmed. Contact support before retrying."};
   }
  });
@@ -316,7 +332,7 @@ app.post("/api/billing/start",async(req,res)=>{
 });
 app.post("/api/billing/cancel",async(req,res)=>{
  const state=await currentPlan(req);if(!state.pro)return res.json({pro:false});
- const data=await admin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:true){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
+ const data=await billingAdmin(req,"mutation($id:ID!){appSubscriptionCancel(id:$id,prorate:true){appSubscription{id status} userErrors{message}}}",{id:state.subscriptionId});
  if(data.appSubscriptionCancel?.userErrors?.length||!data.appSubscriptionCancel?.appSubscription?.id)throw fail(502,"Shopify could not confirm cancellation.");
  entitlementCache.delete(req.shop);await reconcile(req);const plan=await currentPlan(req);await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,plan));res.json(plan)
 });
