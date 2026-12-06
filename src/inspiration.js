@@ -63,10 +63,12 @@ export function installInspiration(app,{db,reserve,shopProfile}){
    return row;
   })
  }
- app.get("/api/inspiration",async(req,res)=>{
+ async function publicInspiration(req,res){
   const {rows}=await db.query("select "+publicFields+" from creatorvex.inspiration_videos where shop=$1 and active order by position,created_at,id limit $2",[OWNER_SHOP,MAX_VIDEOS]);
   res.json({videos:rows.map(r=>({...r,url:mediaUrl(r.id)}))})
- });
+ }
+ app.get("/inspiration",publicInspiration);
+ app.get("/api/inspiration",publicInspiration);
  app.get("/api/admin/inspiration",async(req,res)=>{await owner(req);const {rows}=await db.query("select "+fields+" from creatorvex.inspiration_videos where shop=$1 order by position,created_at,id limit $2",[req.shop,MAX_VIDEOS]);res.json({videos:rows.map(r=>({...r,url:r.active?mediaUrl(r.id):null})),maxVideos:MAX_VIDEOS,maxBytes:MAX_VIDEO_BYTES})});
  app.get("/api/admin/inspiration/sources",async(req,res)=>{
   await owner(req);const {page,offset,search}=libraryQuery(req.query);

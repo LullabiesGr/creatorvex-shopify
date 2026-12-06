@@ -48,7 +48,7 @@
  function escapeHtml(value){
   return String(value).replace(/[&<>\"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'\"':"&quot;","'":"&#39;"}[char]));
  }
- fetch("/api/inspiration",{headers:{Accept:"application/json"}})
+ fetch("/inspiration",{headers:{Accept:"application/json"}})
   .then(response=>response.ok?response.json():Promise.reject(Error("media unavailable")))
   .then(data=>{
    const videos=Array.isArray(data.videos)?data.videos.filter(item=>item&&typeof item.url==="string").slice(0,8):[];
