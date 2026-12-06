@@ -8,13 +8,16 @@ export function generationCredits(amount){
 }
 export async function ensureAccount(c,shop,profile){
  if(!/^gid:\/\/shopify\/Shop\/\d+$/.test(profile?.id||"")||profile.myshopifyDomain!==shop)throw fail(403,"Shop identity could not be confirmed.");
- const existing=await c.query("select shop from creatorvex.shop_accounts where shopify_id=$1",[profile.id]);
+ const existing=await c.query("select shop,uninstalled_at from creatorvex.shop_accounts where shopify_id=$1",[profile.id]);
  if(existing.rows[0]&&existing.rows[0].shop!==shop)throw fail(409,"Store domain changed. Contact support to recover your credits.");
+ const reinstalled=Boolean(existing.rows[0]?.uninstalled_at);
  const args=[shop,profile.id,profile.name||null,profile.email||null];
  const created=await c.query("insert into creatorvex.shop_accounts(shop,shopify_id,store_name,email,credits) values($1,$2,$3,$4,$5) on conflict(shop) do nothing returning shop",[...args,WELCOME_CREDITS]);
  if(created.rowCount)await c.query("insert into creatorvex.credit_ledger(shop,kind,delta) values($1,'welcome',$2)",[shop,WELCOME_CREDITS]);
  const {rows:[account]}=await c.query("update creatorvex.shop_accounts set store_name=$3,email=$4,last_seen_at=now(),uninstalled_at=null where shop=$1 and shopify_id=$2 returning credits",args);
  if(!account)throw fail(409,"Shop identity changed. Contact support.");
+ // A Shopify reinstall is a new billing session. Never resume approval links from the removed installation.
+ if(reinstalled)await c.query("update creatorvex.billing_checkouts set status='canceled',confirmation_ciphertext=null,updated_at=now() where shop=$1 and status in ('creating','pending','abandoned','unknown','active')",[shop]);
  return account.credits;
 }
 export async function debitCredits(c,shop,jobId,credits,{allowMonthly=true}={}){

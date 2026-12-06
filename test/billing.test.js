@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {createHmac} from "node:crypto";import {billingTest,PRO_PRICE_CENTS,TRIAL_DAYS,planFromSubscription,activePro,checkoutPrice,checkoutUrl,encrypt,decrypt,verifiedPurchase,creditPurchaseName,proxyShop} from "../src/billing.js";
+import test from "node:test";import assert from "node:assert/strict";import {createHmac} from "node:crypto";import {readFileSync} from "node:fs";import {billingTest,PRO_PRICE_CENTS,TRIAL_DAYS,planFromSubscription,activePro,checkoutPrice,checkoutUrl,encrypt,decrypt,verifiedPurchase,creditPurchaseName,proxyShop} from "../src/billing.js";
 const sub={id:"gid://shopify/AppSubscription/1",name:"CreatorVex Pro",status:"ACTIVE",test:false,lineItems:[{plan:{pricingDetails:{__typename:"AppRecurringPricing",interval:"EVERY_30_DAYS",price:{amount:"14.99",currencyCode:"USD"}}}}]};
 const data=s=>({currentAppInstallation:{activeSubscriptions:[s]}});
 test("only exact active Pro grants access",()=>{assert.equal(activePro(data(sub)).id,sub.id);assert.equal(activePro(data({...sub,status:"FROZEN"})),null);assert.equal(activePro(data({...sub,test:true})),null);assert.ok(activePro(data({...sub,test:true}),{allowTest:true}));assert.equal(activePro(data({...sub,name:"Free"})),null)});
@@ -11,3 +11,14 @@ test("new Pro price is $14.99 with no trial; legacy active Pro remains entitled"
 
 test("billing mode is verified per shop and missing or malformed plan fails closed",()=>{const data=value=>({shop:{plan:{partnerDevelopment:value}}});assert.equal(billingTest(data(true)),true);assert.equal(billingTest(data(false)),false);for(const invalid of [undefined,null,"true",0])assert.throws(()=>billingTest(data(invalid)));assert.throws(()=>billingTest({}));});
 test("development test subscriptions are accepted only in verified development mode",()=>{const testSub={...sub,test:true};assert.ok(activePro(data(testSub),{allowTest:billingTest({shop:{plan:{partnerDevelopment:true}}})}));assert.equal(activePro(data(testSub),{allowTest:billingTest({shop:{plan:{partnerDevelopment:false}}})}),null);assert.equal(activePro(data({...sub,test:undefined})),null);assert.ok(activePro(data(sub),{allowTest:false}));});
+
+test("billing launches Shopify approval directly and uses the deployed callback URL",()=>{
+ const server=readFileSync(new URL("../src/server.js",import.meta.url),"utf8");
+ const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+ const flow=app.slice(app.indexOf("async function startCheckout"),app.indexOf("async function refreshCredits"));
+ assert.match(server,/process\.env\.APP_URL\|\|process\.env\.SHOPIFY_APP_URL/);
+ assert.match(server,/replacementBehavior:\$replacement/);
+ assert.match(server,/replacement:"APPLY_IMMEDIATELY"/);
+ assert.doesNotMatch(flow,/confirm\(/);
+ assert.match(flow,/openShopifyApproval\(result\.confirmationUrl\)/);
+});

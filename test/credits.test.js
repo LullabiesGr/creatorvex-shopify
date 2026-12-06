@@ -7,3 +7,19 @@ test("insufficient balance prevents a ledger debit",async()=>{let calls=0;await 
 test("successful permanent debit records server-calculated credits",async()=>{let i=0;const c={async query(q,p){i++;if(i===1)return {rows:[]};if(i===2){assert.equal(p[1],5);return {rows:[{credits:5}]}}assert.equal(p[2],-5);assert.equal(p[4],0);return {rowCount:1}}};assert.equal(await debitCredits(c,"a.myshopify.com","job",5),5);assert.equal(i,3)});
 test("monthly funds are spent before permanent funds",async()=>{let i=0;const c={async query(q,p){i++;if(i===1)return {rows:[{id:"g",remaining:3}]};if(i===2){assert.equal(p[1],2);return {rows:[{credits:8}]}}if(i===3){assert.equal(p[1],3);return {rowCount:1}}assert.deepEqual(p,["a.myshopify.com","job",-5,"g",3]);return {rowCount:1}}};assert.equal(await debitCredits(c,"a.myshopify.com","job",5),8);assert.equal(i,4)});
 test("refund is idempotent and restores each original bucket",async()=>{let i=0;const c={async query(q,p){i++;if(i===1)return {rowCount:1,rows:[{delta:5,pro_credits:3,pro_grant_id:"g"}]};if(i===2){assert.equal(p[1],2);return {rowCount:1}}if(i===3){assert.equal(p[1],3);assert.match(q,/period_end>now\(\)/);return {rowCount:1}}return {rowCount:0,rows:[]}}};assert.equal(await refundBeforeSubmission(c,"a.myshopify.com","job"),true);assert.equal(await refundBeforeSubmission(c,"a.myshopify.com","job"),false);assert.equal(i,4)});
+
+test("reinstall clears checkout state from the removed installation",async()=>{
+ const queries=[];
+ const client={async query(sql){
+  queries.push(sql);
+  if(queries.length===1)return {rows:[{shop:"a.myshopify.com",uninstalled_at:new Date()}]};
+  if(queries.length===2)return {rowCount:0,rows:[]};
+  if(queries.length===3)return {rows:[{credits:25}]};
+  return {rowCount:1,rows:[]};
+ }};
+ const credits=await ensureAccount(client,"a.myshopify.com",{id:"gid://shopify/Shop/1",myshopifyDomain:"a.myshopify.com",name:"A",email:"a@example.com"});
+ assert.equal(credits,25);
+ assert.equal(queries.length,4);
+ assert.match(queries[3],/billing_checkouts set status='canceled'/);
+ assert.match(queries[3],/'pending'/);
+});

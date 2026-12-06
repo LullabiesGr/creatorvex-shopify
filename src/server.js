@@ -27,7 +27,7 @@ import {readFile} from "node:fs/promises";
 import {makeConcepts,makePrompt,submitVideo,getVideo,normalizeStatus,jsonRequest} from "./providers.js";
 import {automaticConcepts,historyConcepts} from "./concept-diversity.js";
 const app=express(), {Pool}=pg;
-const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","OPENAI_API_KEY","HF_KEY","DATABASE_URL"];
+const required=["SHOPIFY_API_KEY","SHOPIFY_API_SECRET","HF_KEY","DATABASE_URL"];
 for(const k of required)if(!process.env[k]?.trim())throw new Error("Missing "+k);
 const db=new Pool({connectionString:process.env.DATABASE_URL,max:8});
 const entitlementCache=new Map();
@@ -48,7 +48,7 @@ app.post("/webhooks",express.raw({type:"application/json",limit:"1mb"}),async(re
   if(!shopPattern.test(shop))return res.sendStatus(400);
   // Only pseudonymous order attribution is retained. Honor Shopify order redaction.
   if(topic==="customers/redact"){const body=JSON.parse(req.body.toString("utf8"));await redactPurchaseOrders(db,shop,body.orders_to_redact)}
-  if(topic==="app/uninstalled")await reserve(shop,async c=>{await c.query("delete from creatorvex.billing_sessions where shop=$1",[shop]);await c.query("update creatorvex.shop_accounts set uninstalled_at=now(),email=null,store_name=null where shop=$1",[shop])});
+  if(topic==="app/uninstalled")await reserve(shop,async c=>{await c.query("delete from creatorvex.billing_sessions where shop=$1",[shop]);await c.query("update creatorvex.billing_checkouts set status='canceled',confirmation_ciphertext=null,updated_at=now() where shop=$1 and status in ('creating','pending','abandoned','unknown','active')",[shop]);await c.query("update creatorvex.shop_accounts set uninstalled_at=now(),email=null,store_name=null where shop=$1",[shop])});
   if(topic==="shop/redact")await reserve(shop,async c=>{
     await c.query("delete from creatorvex.concept_sets where shop=$1",[shop]);
     await c.query("delete from creatorvex.shop_accounts where shop=$1",[shop]);
@@ -234,7 +234,10 @@ async function reconcile(req,{abandonPro=false,test}={}){
  }
 }
 function returnUrl(shop){
- const url=new URL("/billing/return",process.env.SHOPIFY_APP_URL||"https://creatorvex-shopify.onrender.com");if(url.protocol!=="https:")throw fail(503,"Secure billing return URL is required.");
+ const base=process.env.APP_URL||process.env.SHOPIFY_APP_URL;
+ if(!base)throw fail(503,"Public app URL is not configured.");
+ const url=new URL("/billing/return",base);
+ if(url.protocol!=="https:"||url.username||url.password)throw fail(503,"Secure billing return URL is required.");
  url.searchParams.set("shop",shop);return url.toString()
 }
 app.get("/billing/return",(req,res)=>{
@@ -287,21 +290,24 @@ app.post("/api/billing/start",async(req,res)=>{
   let result;
   try{
    if(kind==="pro"){
-    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:TRIAL_DAYS,items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
+    const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$replacement:AppSubscriptionReplacementBehavior!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,replacementBehavior:$replacement,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:TRIAL_DAYS,replacement:"APPLY_IMMEDIATELY",items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
     result=data.appSubscriptionCreate;
    }else{
     const data=await admin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
     result=data.appPurchaseOneTimeCreate;
    }
    if(result?.userErrors?.length&&!result?.appSubscription?.id&&!result?.appPurchaseOneTime?.id){
-    await c.query("update creatorvex.billing_checkouts set status='declined',updated_at=now() where id=$1",[row.id]);return {error:"Shopify rejected checkout. Verify Manual Pricing is enabled and your billing permissions."};
+    const reason=String(result.userErrors[0]?.message||"Shopify rejected the checkout.").slice(0,300);
+    console.warn("Shopify checkout rejected",kind,reason);
+    await c.query("update creatorvex.billing_checkouts set status='declined',updated_at=now() where id=$1",[row.id]);return {error:"Shopify could not start checkout: "+reason};
    }
    const id=kind==="pro"?result?.appSubscription?.id:result?.appPurchaseOneTime?.id;
    if(!id)throw Error("Missing Shopify charge ID.");
    const url=checkoutUrl(result.confirmationUrl);
    await c.query("update creatorvex.billing_checkouts set charge_id=$2,confirmation_ciphertext=$3,status='pending',updated_at=now() where id=$1",[row.id,id,encrypt(url,req.shop,billingSecret())]);
    return {confirmationUrl:url};
-  }catch{
+  }catch(error){
+   console.warn("Shopify checkout result unavailable",kind,error?.httpStatus||error?.statusCode||error?.code||"checkout_error");
    await c.query("update creatorvex.billing_checkouts set status='unknown',updated_at=now() where id=$1",[row.id]);return {error:"Checkout could not be confirmed. Contact support before retrying."};
   }
  });
@@ -567,7 +573,7 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
 app.use((err,req,res,next)=>{
   if(res.headersSent)return next(err);
   const code=Number.isInteger(err.statusCode)&&err.statusCode>=400&&err.statusCode<600?err.statusCode:500;
-  console.error("Request failed",req.method,req.path,code);
+  console.error("Request failed",req.method,req.path,code,err?.httpStatus||err?.code||err?.name||"error");
   res.status(code).json({error:code===500?"Something went wrong. Please try again.":err.message})
 });
 // Reconcile submitted videos even if the merchant closes the app. No retries of generation itself.

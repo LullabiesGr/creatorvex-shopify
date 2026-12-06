@@ -14,6 +14,13 @@ async function openPlans(){
  $("planStatus").textContent=(b.pro?"Current plan: CreatorVex Pro"+(Number.isSafeInteger(b.subscriptionPriceCents)?" ($"+(b.subscriptionPriceCents/100).toFixed(2)+"/month)":""):"Current plan: Free")+(b.testMode?" · Billing test mode":"");$("upgradePlan").hidden=b.pro;$("upgradePlan").disabled=false;$("cancelPlan").hidden=!b.pro;$("buyCredits").disabled=false;if(b.storefrontUnavailable)$("billingNotice").textContent="Storefront access needs reauthorization. Reopen the app from Shopify Admin.";await refreshCredits()}catch(e){$("communityEarnings").textContent="Rewards unavailable."; $("planUnavailable").hidden=false;$("planStatus").textContent=e.message}
 }
 const money=c=>"$"+(c/100).toFixed(2);
+function openShopifyApproval(value){
+ const url=new URL(value);
+ if(url.protocol!=="https:"||!/(^|\.)(shopify\.com|myshopify\.com)$/.test(url.hostname))throw Error("Shopify returned an invalid approval link.");
+ const opened=window.open(url.toString(),"_top");
+ if(opened)return;
+ const link=document.createElement("a");link.href=url.toString();link.target="_top";link.rel="noopener";link.hidden=true;document.body.appendChild(link);link.click();setTimeout(()=>link.remove(),0);
+}
 const promoFields=kind=>kind==="pro"?[$("proPromo"),$("proPromoStatus")]:[$("creditsPromo"),$("creditsPromoStatus")];
 let promoRevision={pro:0,credits:0};
 function resetPromo(kind){promoRevision[kind]++;const [,status]=promoFields(kind);status.textContent="";status.className="";if(kind==="credits"){const q=Number($("buyQuantity").value);$("creditQuote").textContent=q+" credits · "+money(q*20);$("buyCredits").textContent="Buy "+q+" credits — "+money(q*20)}else $("upgradePlan").textContent="Subscribe to Pro"}
@@ -34,12 +41,11 @@ async function startCheckout(kind){
  const [,status]=promoFields(kind);$("billingNotice").textContent="";status.textContent="Checking price…";
  try{
   const quote=await checkPromo(kind);
-  const description=kind==="pro"?"CreatorVex Pro "+money(quote.amountCents)+"/month"+(quote.code?" for "+quote.cycles+" paid billing cycle(s), then "+money(quote.baseCents)+"/month":""):quantity+" credits for "+money(quote.amountCents);
+  // Shopify's hosted approval page is the confirmation step; browser modal dialogs are unreliable in embedded apps.
   const freeRedemption=kind==="credits"&&quote.amountCents===0;
-  if(!confirm(freeRedemption?"Redeem "+quantity+" promotional credits for free?":"Continue to Shopify to approve "+description+"?"))return;
   status.textContent=freeRedemption?"Redeeming credits…":"Opening Shopify checkout…";$("billingNotice").textContent=status.textContent;
   const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{}),promoCode:quote.code,expectedAmountCents:quote.amountCents});
-  if(result.confirmationUrl){window.open(result.confirmationUrl,"_top");return}
+  if(result.confirmationUrl){openShopifyApproval(result.confirmationUrl);return}
   if(Number.isSafeInteger(result.freeCreditsGranted)&&result.freeCreditsGranted>0){const message=result.freeCreditsGranted+" credits added for free.";resetPromo(kind);promoFields(kind)[0].value="";await refreshCredits();status.textContent=message;$("billingNotice").textContent=message;toast(message);return}
   if(result.alreadyActive){status.textContent="Your Pro subscription is already active.";await openPlans();return}
   throw Error("Shopify did not return a checkout link. Refresh your billing status before retrying.");
