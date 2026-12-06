@@ -1,4 +1,5 @@
 import {studio as recreateStudio,community as recreateCommunity,libraryAdmin,publicLibrary,jobPrompt} from "./recreate.js";
+import {createShowcasePublisher} from "./showcase-publish.js";
 import {referencePlan,referenceLabel,originalReferences,referenceCapacity,previewSelection} from "./reference-plan.js";
 import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
@@ -404,41 +405,55 @@ function videoCard(job){
  }
  return card
 }
+const showcasePublisher=createShowcasePublisher({request:(id,layout)=>api("jobs/"+id+"/publish",{destination:"showcase",layout})});
 async function openShowcase(job,card){
- const existing=card.querySelector(".cvx-showcase-settings");if(existing){existing.remove();return}
+ const existing=card.querySelector(".cvx-showcase-settings");if(existing){existing.cleanupShowcase?.();existing.remove();return}
  const panel=node("section",null,"cvx-showcase-settings");panel.append(loading("Loading product showcase…"));card.append(panel);
  try{
   const state=await api("jobs/"+job.id+"/showcase");
-  if(!state.billing?.pro){panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month through Shopify.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"));if(state.added){panel.append(button("Remove from showcase",async()=>{if(!confirm("Remove this video from the showcase?"))return;try{await api("jobs/"+job.id+"/showcase",{action:"remove"});panel.replaceChildren(node("p","Removed."))}catch(e){notice(e.message,true)}},"secondary"))}return}
-  const select={value:(await api("showcase-settings")).layout,disabled:false};
-  const info=node("p",state.count+" media item(s) in this product's showcase.");
-  const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing.");
-  const add=button(state.added?"Published to showcase":"Add video to showcase",async()=>{
-   if(!confirm(state.added?"Change the layout for this product?":"Publish this AI video to this product's showcase? This will not add it to the original gallery."))return;
-   add.disabled=true;remove.disabled=true;select.disabled=true;
-   try{
-    if(state.added){await api("jobs/"+job.id+"/showcase",{action:"layout",layout:select.value});info.textContent="Layout saved.";return}
-    for(let i=0;i<30&&panel.isConnected;i++){
-     info.textContent="Preparing Shopify-hosted video…";
-     const result=await api("jobs/"+job.id+"/publish",{destination:"showcase",layout:select.value});
-     if(result.status==="showcase_published"){state.added=true;add.hidden=true;add.textContent="Published to showcase";info.textContent="Video published to showcase. "+result.count+" media item(s).";return}
-     if(result.status!=="processing"){info.textContent=result.error||"Status: "+result.status;return}
-     await new Promise(r=>setTimeout(r,4000));
-    }
-    info.textContent="Still processing. Open this panel again to resume.";
-   }catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
+  if(!panel.isConnected)return;
+  const info=node("p",state.count+" media item(s) in this product's showcase.");info.setAttribute("role","status");info.setAttribute("aria-live","polite");
+  const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing. Removing a video from Showcase does not delete its Shopify file or original product gallery media.");
+  if(!state.billing?.pro){
+   panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month through Shopify.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"),info);
+   if(state.added){const remove=button("Remove from showcase",async()=>{if(remove.disabled)return;remove.disabled=true;info.textContent="Removing video from showcase…";try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});showcasePublisher.clear(job.id);info.textContent="Removed. "+result.count+" media item(s) in this product's showcase.";remove.hidden=true}catch(e){info.textContent=e.message;remove.disabled=false}},"secondary");panel.append(remove)}
+   return;
+  }
+  let layout=state.layout;
+  if(!state.count){try{layout=(await api("showcase-settings")).layout||layout}catch{ /* The product's valid default layout remains usable. */ }}
+  if(!panel.isConnected)return;
+  let removing=false;
+  const add=button("Add video to showcase",()=>{
+   if(add.disabled||removing||state.added)return;
+   // This explicit action publishes only to the separate showcase. No browser confirm dialog.
+   showcasePublisher.start(job.id,layout);
   });
-  add.hidden=state.added;
   const remove=button("Remove from showcase",async()=>{
-   if(!confirm("Remove this video from the showcase? Its Shopify file and original gallery will not be deleted."))return;
-   add.disabled=true;remove.disabled=true;select.disabled=true;
-   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});state.added=false;add.hidden=false;add.textContent="Add video to showcase";info.textContent="Removed. "+result.count+" media item(s)."}catch(e){info.textContent=e.message}finally{add.disabled=false;remove.disabled=!state.added;select.disabled=false}
-  },"secondary");remove.disabled=!state.added;
+   if(remove.disabled||removing||!state.added)return;
+   removing=true;add.disabled=true;remove.disabled=true;info.textContent="Removing video from showcase…";
+   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});showcasePublisher.clear(job.id);state.added=result.added;state.count=result.count;info.textContent="Removed. "+state.count+" media item(s) in this product's showcase."}
+   catch(e){info.textContent=e.message;toast(e.message,true)}
+   finally{removing=false;add.hidden=state.added;add.disabled=state.added;remove.disabled=!state.added}
+  },"secondary");
+  function renderTask(task){
+   if(!panel.isConnected||removing)return;
+   if(task?.running){info.textContent=task.message;add.textContent="Adding video…";add.disabled=true;remove.disabled=true;return}
+   if(task?.result){state.added=true;state.count=task.result.count;info.textContent="Video added to showcase. "+state.count+" media item(s) in this product's showcase. Save the app block in the Theme Editor to display it on your storefront."}
+   else if(task?.error&&!state.added)info.textContent=task.error;
+   add.textContent=state.publishStatus==="processing"?"Resume adding video":"Add video to showcase";
+   add.hidden=state.added;add.disabled=state.added;remove.disabled=!state.added;
+  }
   const setup=node("section",null,"cvx-showcase-setup");
   const link=node("a","Activate in Theme Editor ↗");link.href="shopify://admin/themes/current/editor?template=product&addAppBlockId=311d39d765aacf944345ba6a06e589db/video-showcase&target=mainSection";link.target="_blank";link.rel="noopener noreferrer";
   setup.append(node("h3","Set up your Video Showcase"),node("p","1. CreatorVex installed"),node("p","2. Activate the Video Showcase block in your product template."),link,node("p","In the editor, select the product template, add CreatorVex Video Showcase under Apps if needed, position it in the product media area where your theme supports it, and click Save. Repeat for other product templates. This is an app block, not an app embed."),node("p","3. Publish your video below."));
   panel.replaceChildren(node("h3","Video Showcase"),setup,help,info,add,remove);
- }catch(e){panel.replaceChildren(node("p",e.message))}
+  const task=showcasePublisher.get(job.id);
+  if(task?.result&&!state.added)showcasePublisher.clear(job.id); // Shopify is authoritative after reopening.
+  if(!state.added&&state.publishError)info.textContent=state.publishError;
+  else if(!state.added&&state.publishStatus==="processing")info.textContent="Your Shopify video is processing. Resume adding it to the showcase below.";
+  panel.cleanupShowcase=showcasePublisher.watch(job.id,renderTask);
+  renderTask(showcasePublisher.get(job.id));
+ }catch(e){if(panel.isConnected)panel.replaceChildren(node("p",e.message),button("Retry showcase",()=>{panel.remove();openShowcase(job,card)},"secondary"))}
 }
 async function publish(job,b,info){
  if(!confirm("Add this video to the product gallery? Existing media will remain unchanged."))return;
