@@ -1,8 +1,8 @@
-import {stageImage,removeGalleryReference} from "./publish.js";
+import {stageImage,removeGalleryReference,isRetryableFileState} from "./publish.js";
 import {getShowcase,updateShowcase,imageEntry,showcaseCount,layouts} from "./showcase.js";
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-export function installImagePublishing(app,{db,admin,currentPlan,requirePro}){
+export function installImagePublishing(app,{db,admin,currentPlan,requirePro,publishingAdmin}){
  async function owned(req,bytes=false){
   if(!uuid.test(req.params.id))throw fail(400,"Invalid image.");
   const {rows:[row]}=await db.query("select p.id,p.shopify_file_id,p.image_publish_status,p.image_publish_error,p.gallery_published"+(bytes?",p.image_bytes":"")+",c.product->>'id' as product_id,c.product->>'title' as product_title from creatorvex.scene_previews p join creatorvex.concept_sets c on c.id=p.concept_set_id and c.shop=p.shop where p.id=$1 and p.shop=$2 and p.status='completed' and p.image_bytes is not null",[req.params.id,req.shop]);
@@ -23,7 +23,7 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro}){
   const row=await owned(req);
   if(!row.gallery_published||!row.shopify_file_id)throw fail(409,"This image is not marked as added to the product gallery.");
   if(["uploading","linking","unknown"].includes(row.image_publish_status))throw fail(409,"A publishing operation is already in progress.");
-  await removeGalleryReference((q,v)=>admin(req,q,v),row.product_id,row.shopify_file_id);
+  await removeGalleryReference(await publishingAdmin(req),row.product_id,row.shopify_file_id);
   await db.query("update creatorvex.scene_previews set gallery_published=false,image_publish_status='ready',image_publish_error=null where id=$1 and shop=$2 and shopify_file_id=$3",[row.id,req.shop,row.shopify_file_id]);
   res.json({status:"ready",galleryPublished:false});
  });
@@ -32,7 +32,7 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro}){
   if(!["gallery","showcase"].includes(destination)||!layouts.includes(layout))throw fail(400,"Invalid publishing option.");
   const row=await owned(req,true),id=row.id,shop=req.shop;
   if(destination==="showcase")await requirePro(req);
-  const a=(q,v)=>admin(req,q,v);
+  const a=await publishingAdmin(req);
   const update=(status,error=null,fileId=null,gallery=false)=>db.query("update creatorvex.scene_previews set image_publish_status=$3,image_publish_error=$4,shopify_file_id=coalesce($5,shopify_file_id),gallery_published=gallery_published or $6 where id=$1 and shop=$2",[id,shop,status,error,fileId,gallery]);
   if(destination==="gallery"&&row.gallery_published)return res.json({status:"published"});
   if(["uploading","linking","unknown"].includes(row.image_publish_status))return res.json({status:row.image_publish_status,error:"An earlier operation is unresolved. Check Shopify Files or the product gallery before retrying."});
@@ -63,8 +63,9 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro}){
   const claim=await db.query("update creatorvex.scene_previews set image_publish_status='linking' where id=$1 and shop=$2 and not gallery_published and image_publish_status in ('processing','ready','failed') returning id",[id,shop]);
   if(!claim.rowCount)return res.json({status:"linking"});
   try{
-   const result=(await a("mutation($files:[FileUpdateInput!]!){fileUpdate(files:$files){files{id} userErrors{message}}}",{files:[{id:fileId,referencesToAdd:[row.product_id]}]})).fileUpdate;
-   if(result.userErrors?.length){await update("failed","Image association rejected.");throw fail(422,result.userErrors[0].message)}
+   const result=(await a("mutation($files:[FileUpdateInput!]!){fileUpdate(files:$files){files{id} userErrors{code message}}}",{files:[{id:fileId,referencesToAdd:[row.product_id]}]})).fileUpdate;
+   if(isRetryableFileState(result)){await update("ready");return res.json({status:"processing"})}
+   if(result?.userErrors?.length){await update("failed","Image association rejected.");throw fail(422,result.userErrors[0].message)}
    if(!result.files?.some(f=>f.id===fileId))throw Error("Missing linked file");
    await update("ready",null,null,true);return res.json({status:"published"});
   }catch(e){if(e.statusCode===422)throw e;await update("unknown","Image association could not be confirmed.");throw fail(502,"Check the product gallery before retrying.")}

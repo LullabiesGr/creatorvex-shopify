@@ -5,7 +5,7 @@ import {referencePlan,referenceInstructions,confirmPlan} from "../public/referen
 import {installAnalytics} from "./analytics.js";
 import {installPurchaseTracking,redactPurchaseOrders} from "./purchase-tracking.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
-import {stageVideo,removeGalleryReference} from "./publish.js";
+import {stageVideo,removeGalleryReference,createPublishingAdmin,isRetryableFileState} from "./publish.js";
 import {sendVideoDownload} from "./video-download.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
@@ -376,7 +376,7 @@ installCreators(app,{db,reserve,shopProfile,currentPlan});
 const previewWorker=installPreviews(app,{db,reserve,shopProfile,walletPlan});
 installAnalytics(app,{db,currentPlan});
 const ensurePurchasePixel=installPurchaseTracking(app,{db,currentPlan,admin,textParser:express.text({type:"text/plain",limit:"32kb"})});
-installImagePublishing(app,{db,admin,currentPlan,requirePro});
+installImagePublishing(app,{db,admin,currentPlan,requirePro,publishingAdmin});
 installAdminSupport(app,{db,reserve,shopProfile,billingMode});
 installInspiration(app,{db,reserve,shopProfile});
 installRecreate(app,{db,reserve,shopProfile,walletPlan,ownerProfile:async req=>{
@@ -544,6 +544,11 @@ app.get("/api/jobs/:id/download",async(req,res)=>{
  if(plan.available===false)throw fail(503,"Shopify billing verification unavailable. Try again later.");
  await sendVideoDownload(job,res,plan.pro===true);
 });
+// Publishing retains online staff authorization. Only a rejected, pre-mutation
+// token exchange is eligible for the App Bridge session retry.
+async function publishingAdmin(req){
+ return createPublishingAdmin({exchange:()=>exchange(req),graphql:(token,q,v)=>graphqlWithToken(req.shop,token,q,v),log:(stage,code)=>console.warn("Shopify publishing request rejected",{shop:req.shop,jobId:req.params.id,stage,code})});
+}
 async function showcaseJob(req){
   if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");
   const {rows:[job]}=await db.query("select j.shopify_file_id,j.publish_status,j.publish_error,c.product->>'id' as product_id from creatorvex.jobs j join creatorvex.concept_sets c on c.id=j.concept_set_id where j.id=$1 and j.shop=$2 and j.status='completed'",[req.params.id,req.shop]);
@@ -566,7 +571,7 @@ app.post("/api/jobs/:id/gallery/remove",async(req,res)=>{
  const job=await showcaseJob(req);
  if(!job.shopify_file_id||job.publish_status!=="published")throw fail(409,"This video is not marked as added to the product gallery.");
  // Use the staff member's online token, and only the file and product owned by this job.
- const a=(q,v)=>admin(req,q,v);
+ const a=await publishingAdmin(req);
  await removeGalleryReference(a,job.product_id,job.shopify_file_id);
  await db.query("update creatorvex.jobs set publish_status='ready',publish_error=null where id=$1 and shop=$2 and shopify_file_id=$3 and publish_status='published'",[req.params.id,req.shop,job.shopify_file_id]);
  res.json({status:"ready",galleryPublished:false});
@@ -581,10 +586,8 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
   if(!job||job.status!=="completed"||!job.video_url)throw fail(404,"Completed video not found.");
   if(destination==="gallery"&&job.publish_status==="published")return res.json({status:"published"});
   if(["uploading","linking","unknown"].includes(job.publish_status))return res.json({status:job.publish_status,error:"An upload or association may already be in progress. Do not retry blindly; check Shopify Files or contact support."});
-  // Reuse the authorized online access token for this request, including after a long staged upload.
-  // Do not bypass the staff member’s write permissions.
-  const accessToken=await exchange(req);
-  const a=(query,variables)=>graphqlWithToken(shop,accessToken,query,variables);
+  // Acquire the online token once, before any file claim or external mutation.
+  const a=await publishingAdmin(req);
   const scopes=await a("query { currentAppInstallation { accessScopes { handle } } }",{});
   const granted=new Set(scopes.currentAppInstallation?.accessScopes?.map(x=>x.handle));
   if(!granted.has("write_products")||!granted.has("write_files"))throw fail(403,"Approve the updated Shopify permissions (write_products and write_files) first.");
@@ -624,18 +627,26 @@ app.post("/api/jobs/:id/publish",async(req,res)=>{
     console.info("Video showcase publish verified",{shop,jobId:id,count:showcaseCount(config)});
     return res.json({status:"showcase_published",added:true,layout:config.layout,count:showcaseCount(config)});
   }
+  console.info("Video gallery association requested",{shop,jobId:id});
   const claim=await db.query("update creatorvex.jobs set publish_status='linking' where id=$1 and shop=$2 and publish_status in ('processing','failed','ready') returning id",[id,shop]);
   if(!claim.rowCount)return res.json({status:"linking"});
   try{
-    const result=(await a("mutation($files:[FileUpdateInput!]!){fileUpdate(files:$files){files{id} userErrors{message}}}",{files:[{id:fileId,referencesToAdd:[job.product_id]}]})).fileUpdate;
-    if(result.userErrors?.length){await update("failed","Shopify could not associate the video.");throw fail(422,"Shopify: "+result.userErrors[0].message)}
-    if(!result.files?.some(f=>f.id===fileId))throw Error("Missing linked file");
-    await update("published");return res.json({status:"published"});
+    const result=(await a("mutation($files:[FileUpdateInput!]!){fileUpdate(files:$files){files{id} userErrors{code message}}}",{files:[{id:fileId,referencesToAdd:[job.product_id]}]})).fileUpdate;
+    if(isRetryableFileState(result)){await update("ready");return res.json({status:"processing"})}
+    if(result?.userErrors?.length){await update("failed","Shopify could not associate the video.");throw fail(422,"Shopify: "+result.userErrors[0].message)}
+    if(!result?.files?.some(f=>f.id===fileId))throw Error("Missing linked file");
+    await update("published");console.info("Video gallery association confirmed",{shop,jobId:id});return res.json({status:"published"});
   }catch(e){if(e.statusCode===422)throw e;await update("unknown","Association could not be confirmed.");throw fail(502,"Check the product gallery before retrying.")}
 });
 
 app.use((err,req,res,next)=>{
   if(res.headersSent)return next(err);
+  if(err.retryShopifySession===true){
+    // Shopify's documented stale ID token recovery. This marker is emitted
+    // only before a publishing operation has claimed or mutated anything.
+    res.set("X-Shopify-Retry-Invalid-Session-Request","1");
+    return res.status(401).json({error:"Shopify session expired. Refreshing authorization.",code:"SHOPIFY_SESSION_RETRY"});
+  }
   const code=Number.isInteger(err.statusCode)&&err.statusCode>=400&&err.statusCode<600?err.statusCode:err.httpStatus===401||err.httpStatus===403?403:err.httpStatus?502:500;
   console.error("Request failed",req.method,req.path,code,err?.httpStatus||err?.code||err?.name||"error",req.shop||"unauthenticated");
   res.status(code).json({error:code===500?"Something went wrong. Please try again.":err.message})

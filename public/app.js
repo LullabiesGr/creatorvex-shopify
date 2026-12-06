@@ -1,5 +1,6 @@
 import {studio as recreateStudio,community as recreateCommunity,libraryAdmin,publicLibrary,jobPrompt} from "./recreate.js";
 import {createShowcasePublisher} from "./showcase-publish.js";
+import {retryPublishingSession,isPublishingPath} from "./publishing-session.js";
 import {referencePlan,referenceLabel,originalReferences,referenceCapacity,previewSelection} from "./reference-plan.js";
 import {readyCreators,chooseReadyCreator,ugcRequest} from "./ugc-selection.js";
 import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge} from "./creator-options.js";
@@ -101,8 +102,13 @@ async function api(path,body){
  try{
   for(let i=0;i<30&&!window.shopify?.idToken;i++)await new Promise(r=>setTimeout(r,200));
   if(!window.shopify?.idToken)throw Error("Shopify App Bridge could not initialize. Open the app from Shopify Admin.");
-  const token=await window.shopify.idToken();
-  const r=await fetch("/api/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  const send=async()=>{
+   const token=await window.shopify.idToken();
+   return fetch("/api/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  };
+  // App Bridge normally refreshes and retries automatically. If it returns
+  // a marked pre-mutation 401, make one bounded retry with a new ID token.
+  const r=isPublishingPath(path)?await retryPublishingSession(send):await send();
   const data=await r.json();if(!r.ok)throw Error(data.error||"Request failed");
   if(feedback){
    if(/^(jobs|previews)\/[^/]+\/publish$/.test(path)){

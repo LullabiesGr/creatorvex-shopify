@@ -48,3 +48,26 @@ export async function removeGalleryReference(admin,productId,fileId){
  if(!result?.files?.some(f=>f.id===fileId))throw fail(502,"Shopify could not confirm gallery removal. Retry or check the product gallery.");
  return true;
 }
+
+ // Never convert a failed staff permission check into an offline write.
+ // A 400/401 at the token exchange is safe to replay because no media mutation has begun.
+export async function createPublishingAdmin({exchange,graphql,log=()=>{}}){
+ let token;
+ try{token=await exchange()}
+ catch(e){
+  const code=e?.httpStatus||e?.statusCode||"unknown";
+  log("token_exchange",code);
+  if(code===400||code===401)throw Object.assign(Error("Shopify session expired. Refreshing authorization."),{statusCode:401,retryShopifySession:true});
+  throw e;
+ }
+ return async(query,variables)=>{
+  const stage=query.includes("stagedUploadsCreate")?"staged_upload":query.includes("fileCreate(")?"file_create":query.includes("fileUpdate(")?"file_update":query.includes("metafieldsSet(")?"showcase_write":query.includes("accessScopes")?"scope_check":query.includes("node(")?"file_status":"product_read";
+  try{return await graphql(token,query,variables)}
+  catch(e){log(stage,e?.httpStatus||e?.statusCode||"unknown");throw e}
+ };
+}
+// Only retry explicitly rejected transient file updates, never ambiguous transport failures.
+export function isRetryableFileState(result){
+ const errors=result?.userErrors;
+ return Array.isArray(errors)&&errors.length>0&&errors.every(e=>["FILE_LOCKED","NON_READY_STATE"].includes(e.code))&&!result?.files?.length;
+}
