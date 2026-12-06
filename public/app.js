@@ -385,9 +385,31 @@ function videoCard(job){
  card.append(qualityPanel(job));
  const info=node("p",job.publish_status==="published"?"Added to product gallery":job.publish_error||"");
  const actions=node("div");actions.style.cssText="display:flex;flex-wrap:wrap;gap:8px";
- const gallery=button(job.publish_status==="published"?"Added to product page":"Add to product page",()=>publish(job,gallery,info));
- gallery.disabled=job.publish_status==="published"||["unknown","uploading","linking"].includes(job.publish_status);
- const showcase=button("Add to Showcase",()=>openShowcase(job,card),"secondary");
+ const gallery=button(job.publish_status==="published"?"Remove from product gallery":"Add to product page",()=>job.publish_status==="published"?removeVideoGallery(job,gallery,info):publish(job,gallery,info));
+ gallery.disabled=["unknown","uploading","linking"].includes(job.publish_status);
+ let showcaseAdded=false,showcaseRevision=0;
+ const showcase=button("Add to Showcase",async()=>{
+  if(showcase.disabled)return;
+  if(!showcaseAdded){await openShowcase(job,card);return}
+  const panel=card.querySelector(".cvx-showcase-settings");
+  if(panel?.removeShowcase){await panel.removeShowcase();return}
+  showcase.disabled=true;info.textContent="Removing video from showcase…";
+  try{const result=await card.removeShowcase();info.textContent="Video removed from showcase. "+result.count+" media item(s).";toast("Video removed from showcase")}
+  catch(e){info.textContent=e.message;toast(e.message,true)}
+  finally{showcase.disabled=false}
+ },"secondary");
+ card.setShowcaseAdded=(added,busy=false)=>{showcaseRevision++;showcaseAdded=!!added;showcase.textContent=busy?"Updating showcase…":showcaseAdded?"Remove from showcase":"Add to Showcase";showcase.disabled=busy};
+ card.removeShowcase=async()=>{
+  card.setShowcaseAdded(true,true);
+  try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});showcasePublisher.clear(job.id);card.setShowcaseAdded(result.added);return result}
+  catch(e){card.setShowcaseAdded(true);throw e}
+ };
+ const task=showcasePublisher.get(job.id);
+ if(task?.running){card.setShowcaseAdded(false,true);task.promise.then(()=>card.setShowcaseAdded(!!task.result))}
+ else if(job.publish_status!=="not_published"||task?.result){
+  const revision=showcaseRevision;showcase.disabled=true;
+  api("jobs/"+job.id+"/showcase").then(state=>{if(revision===showcaseRevision)card.setShowcaseAdded(state.added)}).catch(e=>{if(revision===showcaseRevision){showcase.disabled=false;info.textContent=e.message}});
+ }
  if(job.model_id!=="recreate")actions.append(reuseButton("video",job.id,card));card.append(info,actions);
  for(const mode of ["gallery","showcase"]){
   const tile=node("div",null,"publish-placement-tile");const label=node("strong",mode==="gallery"?"Product gallery":"Video Showcase");
@@ -413,11 +435,12 @@ async function openShowcase(job,card){
   const completedBeforeRead=showcasePublisher.get(job.id)?.result;
   const state=await api("jobs/"+job.id+"/showcase");
   if(!panel.isConnected)return;
+  card.setShowcaseAdded?.(state.added,!!showcasePublisher.get(job.id)?.running);
   const info=node("p",(state.added?"Video is added to showcase. ":"")+state.count+" media item(s) in this product's showcase.");info.setAttribute("role","status");info.setAttribute("aria-live","polite");
   const help=node("p","Change your store-wide layout in Settings. Review AI product accuracy before publishing. Removing a video from Showcase does not delete its Shopify file or original product gallery media.");
   if(!state.billing?.pro){
    panel.replaceChildren(node("p",state.billing?.available?"CreatorVex Pro unlocks Carousel, Grid, Featured and Stories on your product pages. $14.99/month through Shopify.":"Shopify billing verification is unavailable."),button("View plans",openPlans,"secondary"),info);
-   if(state.added){const remove=button("Remove from showcase",async()=>{if(remove.disabled)return;remove.disabled=true;info.textContent="Removing video from showcase…";try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});showcasePublisher.clear(job.id);info.textContent="Removed. "+result.count+" media item(s) in this product's showcase.";remove.hidden=true}catch(e){info.textContent=e.message;remove.disabled=false}},"secondary");panel.append(remove)}
+   if(state.added){const remove=button("Remove from showcase",async()=>{if(remove.disabled)return;remove.disabled=true;info.textContent="Removing video from showcase…";try{const result=await card.removeShowcase();info.textContent="Removed. "+result.count+" media item(s) in this product's showcase.";remove.hidden=true}catch(e){info.textContent=e.message;remove.disabled=false}},"secondary");panel.removeShowcase=()=>{if(!remove.hidden&&!remove.disabled)return remove.onclick()};panel.append(remove)}
    return;
   }
   let layout=state.layout;
@@ -427,17 +450,21 @@ async function openShowcase(job,card){
   const add=button("Add video to showcase",()=>{
    if(add.disabled||removing||state.added)return;
    // This explicit action publishes only to the separate showcase. No browser confirm dialog.
-   showcasePublisher.start(job.id,layout);
+   const task=showcasePublisher.start(job.id,layout);
+   card.setShowcaseAdded?.(false,true);
+   task.promise.then(()=>{card.setShowcaseAdded?.(!!task.result);if(task.result)job.publish_status=job.publish_status==="published"?"published":"ready"});
   });
   const remove=button("Remove from showcase",async()=>{
    if(remove.disabled||removing||!state.added)return;
    removing=true;add.disabled=true;remove.disabled=true;info.textContent="Removing video from showcase…";
-   try{const result=await api("jobs/"+job.id+"/showcase",{action:"remove"});showcasePublisher.clear(job.id);state.added=result.added;state.count=result.count;info.textContent="Removed. "+state.count+" media item(s) in this product's showcase."}
+   try{const result=await card.removeShowcase();state.added=result.added;state.count=result.count;info.textContent="Removed. "+state.count+" media item(s) in this product's showcase."}
    catch(e){info.textContent=e.message;toast(e.message,true)}
    finally{removing=false;add.hidden=state.added;add.disabled=state.added;remove.disabled=!state.added}
   },"secondary");
+  panel.removeShowcase=()=>{if(!remove.disabled)return remove.onclick()};
   function renderTask(task){
    if(!panel.isConnected||removing)return;
+   card.setShowcaseAdded?.(task?.result?true:state.added,!!task?.running);
    if(task?.running){info.textContent=task.message;add.textContent="Adding video…";add.disabled=true;remove.disabled=true;return}
    if(task?.result){state.added=true;state.count=task.result.count;info.textContent="Video added to showcase. "+state.count+" media item(s) in this product's showcase. Save the app block in the Theme Editor to display it on your storefront."}
    else if(task?.error&&!state.added)info.textContent=task.error;
@@ -457,8 +484,15 @@ async function openShowcase(job,card){
   renderTask(showcasePublisher.get(job.id));
  }catch(e){if(panel.isConnected)panel.replaceChildren(node("p",e.message),button("Retry showcase",()=>{panel.remove();openShowcase(job,card)},"secondary"))}
 }
+async function removeVideoGallery(job,b,info){
+ if(b.disabled)return;
+ b.disabled=true;info.textContent="Removing video from product gallery…";
+ try{const result=await api("jobs/"+job.id+"/gallery/remove",{});if(result.status!=="ready")throw Error("Shopify did not confirm removal.");job.publish_status="ready";b.textContent="Add to product page";info.textContent="Video removed from product gallery.";toast("Video removed from product gallery")}
+ catch(e){info.textContent=e.message;toast(e.message,true)}
+ finally{b.disabled=false}
+}
 async function publish(job,b,info){
- if(!confirm("Add this video to the product gallery? Existing media will remain unchanged."))return;
+ if(b.disabled)return;
  b.disabled=true;const current=epoch;
  try{
   for(let i=0;i<30&&current===epoch;i++){
@@ -467,7 +501,7 @@ async function publish(job,b,info){
    if(current!==epoch)return;
    if(r.status==="published"){
      job.publish_status="published";
-     info.textContent="Video added to product gallery.";b.textContent="Added to product page";b.disabled=true;
+     info.textContent="Video added to product gallery.";b.textContent="Remove from product gallery";b.disabled=false;
      return
    }
    if(r.status!=="processing"){info.textContent=r.error||"Status: "+r.status;b.disabled=["unknown","uploading","linking"].includes(r.status);return}
@@ -885,8 +919,15 @@ function renderSavedPreviewCards(root,rows){
     const download=button("Download",async()=>{try{const row=await api("previews/"+p.id);if(!row.image_url)throw Error("Image unavailable.");const a=node("a");a.href=row.image_url;a.download="creatorvex-preview-"+p.id+".jpg";document.body.append(a);a.click();a.remove()}catch(e){notice(e.message,true)}},"secondary");
     actions.append(open,download,reuseButton("image",p.id,card));card.append(actions);
     const status=node("p",p.gallery_published?"Added to product gallery":p.image_publish_error||"","image-publish-status");
-    let working=false;const gallery=button(p.gallery_published?"Added to product page":"Add to product page",()=>publishImage("gallery"),"secondary");
-    gallery.disabled=!!p.gallery_published||["unknown","uploading","linking"].includes(p.image_publish_status);
+    let working=false;const gallery=button(p.gallery_published?"Remove from product gallery":"Add to product page",()=>p.gallery_published?removeImageGallery():publishImage("gallery"),"secondary");
+    gallery.disabled=["unknown","uploading","linking"].includes(p.image_publish_status);
+    async function removeImageGallery(){
+     if(working||gallery.disabled)return;
+     working=true;gallery.disabled=true;showcase.disabled=true;status.textContent="Removing image from product gallery…";
+     try{const result=await api("previews/"+p.id+"/gallery/remove",{});if(result.status!=="ready")throw Error("Shopify did not confirm removal.");p.gallery_published=false;p.image_publish_status="ready";gallery.textContent="Add to product page";status.textContent="Image removed from product gallery.";toast(status.textContent)}
+     catch(e){status.textContent=e.message;toast(e.message,true)}
+     finally{working=false;gallery.disabled=false;showcase.disabled=false}
+    }
     const showcase=button("Add to Showcase",()=>toggleShowcase(),"secondary"),showcasePanel=node("div",null,"image-showcase-panel");showcasePanel.hidden=true;
     async function publishImage(destination,layout="carousel"){
      if(working||!confirm(destination==="gallery"?"Add this AI image to the original product gallery? Existing images remain unchanged.":"Publish this AI image to the product showcase? Review the image for accuracy first."))return;
@@ -894,13 +935,13 @@ function renderSavedPreviewCards(root,rows){
      try{for(let i=0;i<30&&card.isConnected;i++){
       status.textContent="Uploading or preparing Shopify image…";const result=await api("previews/"+p.id+"/publish",{destination,layout});
       p.image_publish_status=result.status;
-      if(result.status==="published"){p.gallery_published=true;gallery.textContent="Added to product page";status.textContent="Image added to product gallery.";return}
+      if(result.status==="published"){p.gallery_published=true;gallery.textContent="Remove from product gallery";status.textContent="Image added to product gallery.";return}
       if(result.status==="showcase_published"){status.textContent="Image added to showcase.";await loadShowcase();return}
       if(result.status!=="processing"){status.textContent=result.error||"Status: "+result.status;return}
       await new Promise(r=>setTimeout(r,4000));
      }status.textContent="Still processing. Use the same button again to resume."}
      catch(e){status.textContent=e.message}
-     finally{working=false;gallery.disabled=!!p.gallery_published||["unknown","uploading","linking"].includes(p.image_publish_status);showcase.disabled=false;for(const b of showcasePanel.querySelectorAll("s-button"))b.disabled=false}
+     finally{working=false;gallery.disabled=["unknown","uploading","linking"].includes(p.image_publish_status);showcase.disabled=false;for(const b of showcasePanel.querySelectorAll("s-button"))b.disabled=false}
     }
     async function loadShowcase(){
      showcasePanel.replaceChildren(loading("Loading product showcase…"));

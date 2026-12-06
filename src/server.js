@@ -5,7 +5,7 @@ import {referencePlan,referenceInstructions,confirmPlan} from "../public/referen
 import {installAnalytics} from "./analytics.js";
 import {installPurchaseTracking,redactPurchaseOrders} from "./purchase-tracking.js";
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
-import {stageVideo} from "./publish.js";
+import {stageVideo,removeGalleryReference} from "./publish.js";
 import {sendVideoDownload} from "./video-download.js";
 import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
@@ -561,6 +561,15 @@ app.post("/api/jobs/:id/showcase",async(req,res)=>{
   if(action==="layout")await requirePro(req);
   const config=await updateShowcase((q,v)=>admin(req,q,v),job.product_id,{action,layout:req.body?.layout,fileId:job.shopify_file_id});
   res.json({layout:config.layout,added:config.videos.some(v=>v.id===job.shopify_file_id),count:showcaseCount(config)});
+});
+app.post("/api/jobs/:id/gallery/remove",async(req,res)=>{
+ const job=await showcaseJob(req);
+ if(!job.shopify_file_id||job.publish_status!=="published")throw fail(409,"This video is not marked as added to the product gallery.");
+ // Use the staff member's online token, and only the file and product owned by this job.
+ const a=(q,v)=>admin(req,q,v);
+ await removeGalleryReference(a,job.product_id,job.shopify_file_id);
+ await db.query("update creatorvex.jobs set publish_status='ready',publish_error=null where id=$1 and shop=$2 and shopify_file_id=$3 and publish_status='published'",[req.params.id,req.shop,job.shopify_file_id]);
+ res.json({status:"ready",galleryPublished:false});
 });
 app.post("/api/jobs/:id/publish",async(req,res)=>{
   if(!uuid.test(req.params.id))throw fail(400,"Invalid job.");

@@ -38,3 +38,13 @@ export async function stageImage(bytes,id,admin){
  if(!uploaded.ok)throw Error("Staged image upload failed");
  return target.resourceUrl;
 }
+
+ // Unlink only the selected product reference. Preserve Shopify Files and independent showcase entries.
+export async function removeGalleryReference(admin,productId,fileId){
+ const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
+ if(!/^gid:\/\/shopify\/Product\/\d+$/.test(productId||"")||!/^gid:\/\/shopify\/(Video|MediaImage)\/\d+$/.test(fileId||""))throw fail(400,"Invalid gallery media reference.");
+ const result=(await admin("mutation($files:[FileUpdateInput!]!){fileUpdate(files:$files){files{id} userErrors{message}}}",{files:[{id:fileId,referencesToRemove:[productId]}]})).fileUpdate;
+ if(result?.userErrors?.length)throw fail(422,"Shopify: "+result.userErrors[0].message);
+ if(!result?.files?.some(f=>f.id===fileId))throw fail(502,"Shopify could not confirm gallery removal. Retry or check the product gallery.");
+ return true;
+}

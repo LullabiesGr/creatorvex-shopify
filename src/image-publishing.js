@@ -1,4 +1,4 @@
-import {stageImage} from "./publish.js";
+import {stageImage,removeGalleryReference} from "./publish.js";
 import {getShowcase,updateShowcase,imageEntry,showcaseCount,layouts} from "./showcase.js";
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -18,6 +18,14 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro}){
   if(req.body?.action!=="remove"||!row.shopify_file_id)throw fail(400,"Invalid action.");
   const config=await updateShowcase((q,v)=>admin(req,q,v),row.product_id,{action:"remove",fileId:row.shopify_file_id});
   res.json({added:false,count:showcaseCount(config)});
+ });
+ app.post("/api/previews/:id/gallery/remove",async(req,res)=>{
+  const row=await owned(req);
+  if(!row.gallery_published||!row.shopify_file_id)throw fail(409,"This image is not marked as added to the product gallery.");
+  if(["uploading","linking","unknown"].includes(row.image_publish_status))throw fail(409,"A publishing operation is already in progress.");
+  await removeGalleryReference((q,v)=>admin(req,q,v),row.product_id,row.shopify_file_id);
+  await db.query("update creatorvex.scene_previews set gallery_published=false,image_publish_status='ready',image_publish_error=null where id=$1 and shop=$2 and shopify_file_id=$3",[row.id,req.shop,row.shopify_file_id]);
+  res.json({status:"ready",galleryPublished:false});
  });
  app.post("/api/previews/:id/publish",async(req,res)=>{
   const destination=req.body?.destination,layout=req.body?.layout??"carousel";
