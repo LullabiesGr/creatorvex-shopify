@@ -5,3 +5,11 @@ test("promotion validates boundaries, exact cents and limited recurring discount
 test("promo quote locks code, rejects reuse, exhausted or wrong scope",async()=>{const p={code:"SALE",kind:"both",active:true,percent_off:20,cycles:2,max_uses:1};const db=(own,total,kind="both")=>({query:async(sql)=>sql.startsWith("select *")?{rows:[{...p,kind}]}:sql.startsWith("select amount")?{rows:[]}:{rows:[{own,total}]}});assert.equal((await quotePromo(db(0,0),"shop","credits",10,"SALE",{lock:true})).amountCents,160);await assert.rejects(quotePromo(db(1,1),"shop","credits",10,"SALE"));await assert.rejects(quotePromo(db(0,1),"shop","credits",10,"SALE"));await assert.rejects(quotePromo(db(0,0,"pro"),"shop","credits",10,"SALE"))});
 
 test("full discounts produce zero total, bounded Pro billing discount and free credits",()=>{const p={code:"FREE100",percent_off:100,cycles:2};const q=discountQuote("pro",0,p);assert.equal(q.amountCents,0);assert.equal(q.discountCents,1499);assert.deepEqual(recurringPricing(q),{interval:"EVERY_30_DAYS",price:{amount:"14.99",currencyCode:"USD"},discount:{durationLimitInIntervals:2,value:{percentage:1}}});const credits=discountQuote("credits",10,p);assert.equal(credits.amountCents,0);assert.equal(credits.discountCents,200);assert.equal(credits.cycles,0);assert.throws(()=>promoInput({code:"FREE100",kind:"both",percentOff:100,cycles:13}));});
+
+test("new Pro approval attempts reserve a promo once per shop and do not revive used Pro offers",async()=>{
+ const statements=[];const p={code:"SALE",kind:"both",active:true,percent_off:20,cycles:2,max_uses:2};
+ const db={query:async(sql)=>{statements.push(sql);return sql.startsWith("select *")?{rows:[p]}:sql.startsWith("select amount")?{rows:[]}:{rows:[{own:0,total:1}]}}};
+ assert.equal((await quotePromo(db,"shop","pro",0,"SALE",{lock:true})).amountCents,1199);
+ assert.ok(statements.some(sql=>sql.includes("count(distinct shop)")));
+ assert.ok(statements.some(sql=>sql.includes("not exists")&&sql.includes("'active','credited','canceled'")));
+});

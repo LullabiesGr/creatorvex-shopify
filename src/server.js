@@ -238,9 +238,9 @@ async function reconcile(req,{abandonPro=false,test}={}){
   let charge;try{charge=(await billingAdmin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
   if(!charge||charge.id!==row.charge_id||charge.test!==row.test)continue;
   // Returning to billing abandons the local approval attempt, not the Shopify subscription.
-  // Keep the charge ID and encrypted link so late approvals remain reconcilable and the same offer can be resumed.
+  // Retain the Shopify charge ID and offer for reconciliation, but discard the abandoned Pro approval URL.
   if(abandonPro&&row.kind==="pro"&&row.status==="pending"&&charge.name===PRO_PLAN&&charge.status==="PENDING"){
-   await db.query("update creatorvex.billing_checkouts set status='abandoned',updated_at=now() where id=$1 and shop=$2 and status='pending'",[row.id,req.shop]);
+   await db.query("update creatorvex.billing_checkouts set status='abandoned',confirmation_ciphertext=null,updated_at=now() where id=$1 and shop=$2 and status='pending'",[row.id,req.shop]);
    continue;
   }
   if(row.kind==="credits"&&verifiedPurchase(row,charge)){
@@ -288,17 +288,12 @@ app.post("/api/billing/start",async(req,res)=>{
  const checkout=await billingLock(req.shop,async c=>{
   const {rows:[pending]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind=$2 and test=$3 and status in ('creating','pending','unknown') order by created_at desc limit 1",[req.shop,kind,test]);
   if(pending){
-   if(pending.status==="pending"&&pending.confirmation_ciphertext&&pending.promo_code===code&&pending.credits===credits&&(req.body.expectedAmountCents===undefined||pending.amount_cents===req.body.expectedAmountCents))return {confirmationUrl:checkoutUrl(decrypt(pending.confirmation_ciphertext,req.shop,billingSecret()))};
-   throw fail(409,"An earlier checkout is unresolved. Finish or decline it in Shopify and refresh; contact support if it cannot be found.");
+   if(kind==="credits"&&pending.status==="pending"&&pending.confirmation_ciphertext&&pending.promo_code===code&&pending.credits===credits&&(req.body.expectedAmountCents===undefined||pending.amount_cents===req.body.expectedAmountCents))return {confirmationUrl:checkoutUrl(decrypt(pending.confirmation_ciphertext,req.shop,billingSecret()))};
+   throw fail(409,kind==="pro"?"Shopify has not confirmed the earlier subscription attempt. Refresh Billing and try again; contact support if it remains unresolved.":"An earlier checkout is unresolved. Finish or decline it in Shopify and refresh; contact support if it cannot be found.");
   }
-  if(kind==="pro"){
-   const {rows:[resume]}=await c.query("select * from creatorvex.billing_checkouts where shop=$1 and kind='pro' and test=$2 and status='abandoned' and promo_code is not distinct from $3::text and confirmation_ciphertext is not null order by created_at desc limit 1",[req.shop,test,code]);
-   if(resume&&(req.body.expectedAmountCents===undefined||resume.amount_cents===req.body.expectedAmountCents)){
-    const url=checkoutUrl(decrypt(resume.confirmation_ciphertext,req.shop,billingSecret()));
-    await c.query("update creatorvex.billing_checkouts set status='pending',updated_at=now() where id=$1 and shop=$2 and status='abandoned'",[resume.id,req.shop]);
-    return {confirmationUrl:url};
-   }
-  }
+  // A new explicit Pro attempt must obtain a fresh Shopify-hosted approval URL.
+  // Never reuse an abandoned approval, even when Shopify still reports PENDING.
+  if(kind==="pro"&&(await currentPlan(req)).pro)return {alreadyActive:true};
   const quote=await quotePromo(c,req.shop,kind,credits,code,{lock:true,test}),amount=quote.amountCents;
   if(req.body.expectedAmountCents!==undefined&&req.body.expectedAmountCents!==amount||code&&req.body.expectedAmountCents!==amount)throw fail(409,"Price changed. Apply the discount again before checkout.");
   const {rows:[row]}=await c.query("insert into creatorvex.billing_checkouts(shop,kind,credits,amount_cents,test,promo_code,discount_cents,promo_cycles) values($1,$2,$3,$4,$5,$6,$7,$8) returning *",[req.shop,kind,credits,amount,test,code,quote.discountCents,quote.cycles]);
