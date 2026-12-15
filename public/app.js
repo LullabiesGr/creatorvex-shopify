@@ -7,6 +7,26 @@ import {CUSTOM,AUTO,CREATOR_OPTIONS,AGE_PRESETS,resolveCharacteristic,resolveAge
 const $=id=>document.getElementById(id);
 let creditBalance=null;
 let billingBusy=false;let supportTimer=null;
+// Shopify owns the hosted decline redirect. Remember only the requested UI destination
+// in this browser tab; never store a charge, approval URL, token or entitlement here.
+function proApprovalReturnKey(){
+ try{
+  const shop=window.shopify?.config?.shop||new URLSearchParams(location.search).get("shop");
+  return typeof shop==="string"&&/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)?"creatorvex:pro-approval-return:"+shop:null;
+ }catch{return null}
+}
+function rememberProApproval(){
+ try{const key=proApprovalReturnKey();if(key)sessionStorage.setItem(key,String(Date.now()))}catch{}
+}
+function takeProApproval(){
+ try{
+  const key=proApprovalReturnKey();if(!key)return false;
+  const raw=sessionStorage.getItem(key);if(raw===null)return false;
+  sessionStorage.removeItem(key);
+  const age=Date.now()-Number(raw);
+  return Number.isFinite(age)&&age>=0&&age<2*60*60*1000;
+ }catch{return false}
+}
 async function openPlans(){
  $("communityEarnings").textContent="Loading rewards…";
  $("plans").hidden=false;$("plans").scrollIntoView({block:"start"});$("planStatus").textContent="Checking your Shopify plan…";$("upgradePlan").disabled=true;$("buyCredits").disabled=true;$("cancelPlan").hidden=true;$("planUnavailable").hidden=true;
@@ -50,7 +70,7 @@ async function startCheckout(kind){
   const freeRedemption=kind==="credits"&&quote.amountCents===0;
   status.textContent=freeRedemption?"Redeeming credits…":"Opening Shopify checkout…";$("billingNotice").textContent=status.textContent;
   const result=await api("billing/start",{kind,...(kind==="credits"?{quantity}:{}),promoCode:quote.code,expectedAmountCents:quote.amountCents});
-  if(result.confirmationUrl){openShopifyApproval(result.confirmationUrl);return}
+  if(result.confirmationUrl){if(kind==="pro")rememberProApproval();openShopifyApproval(result.confirmationUrl);return}
   if(Number.isSafeInteger(result.freeCreditsGranted)&&result.freeCreditsGranted>0){const message=result.freeCreditsGranted+" credits added for free.";resetPromo(kind);promoFields(kind)[0].value="";await refreshCredits();status.textContent=message;$("billingNotice").textContent=message;toast(message);return}
   if(result.alreadyActive){status.textContent="Your Pro subscription is already active.";await openPlans();return}
   throw Error("Shopify did not return a checkout link. Refresh your billing status before retrying.");
@@ -581,7 +601,7 @@ async function history(){
 }
 function studio(){++epoch;clearTimeout(historyTimer);libraryReference=null;$("libraryProductSelection").style.display="none";$("publicLibraryPage").hidden=true;$("publicLibraryContent").replaceChildren();$("history").hidden=true;$("studio").hidden=false;$("creatorsPage").hidden=true;show("productsSection");notice();products()}
 $("searchForm").addEventListener("submit",e=>{e.preventDefault();search=$("search").value.trim();products()});
-$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>resetPromo("credits");for(const [kind,id] of [["pro","applyProPromo"],["credits","applyCreditsPromo"]]){$(id).onclick=()=>checkPromo(kind).catch(()=>{});promoFields(kind)[0].oninput=()=>resetPromo(kind)};$("cancelPlan").onclick=cancelPro;if(new URLSearchParams(location.search).get("billing")==="return")openPlans();$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
+$("plansBtn").onclick=openPlans;$("upgradePlan").onclick=()=>startCheckout("pro");$("buyCredits").onclick=()=>startCheckout("credits");$("buyQuantity").oninput=()=>resetPromo("credits");for(const [kind,id] of [["pro","applyProPromo"],["credits","applyCreditsPromo"]]){$(id).onclick=()=>checkPromo(kind).catch(()=>{});promoFields(kind)[0].oninput=()=>resetPromo(kind)};$("cancelPlan").onclick=cancelPro;$("closePlans").onclick=()=>{$("plans").hidden=true};$("more").onclick=()=>products(true);$("back").onclick=studio;$("newBtn").onclick=studio;$("historyBtn").onclick=history;$("studioBtn").onclick=studio;api("models").then(r=>{models=r.models}).catch(()=>{});refreshCredits();products();
 
 const showcaseLabels={carousel:"Swipe carousel",grid:"Video grid",featured:"Featured video + clips",stories:"Story circles"};
 const showcaseDemo=[{poster:"/static/cvx-product.svg",title:"Product detail"},{poster:"/static/cvx-scene.svg",title:"Lifestyle creative"},{poster:"/static/cvx-product.svg",title:"Product hero"}];
@@ -652,7 +672,12 @@ $("closeSettings").onclick=()=>{showcaseRevision++;stopShowcasePreview();$("disp
 for(const id of ["showcaseLayout","showcaseHeading","showcaseSize","showcaseAutoplay","showcaseLoop"]){const el=$(id);el.addEventListener("change",renderSettingsPreview);if(id==="showcaseHeading")el.addEventListener("input",renderSettingsPreview)}
 $("saveSettings").onclick=async()=>{const b=$("saveSettings");b.disabled=true;try{await api("showcase-settings",{layout:$("showcaseLayout").value,heading:$("showcaseHeading").value,size:$("showcaseSize").value,autoplay:$("showcaseAutoplay").checked,loop:$("showcaseLoop").checked});$("settingsStatus").textContent="Saved. Settings apply to your storefront."}catch(e){$("settingsStatus").textContent=e.message}finally{b.disabled=false}};
 
-const page=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");if(["creations","public-library","settings","billing","creators","analytics","admin"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="public-library")openPublicLibrary();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();}
+const requestedPage=location.pathname.slice(1)||new URLSearchParams(location.search).get("page");
+const resumedApproval=takeProApproval();
+const page=new URLSearchParams(location.search).get("billing")==="return"||(resumedApproval&&(!requestedPage||requestedPage==="studio"))?"billing":requestedPage;
+// A restored document (browser Back) should also refresh the current plan; never auto-start checkout.
+window.addEventListener("pageshow",event=>{if(event.persisted&&takeProApproval())void openPlans()});
+if(["creations","public-library","settings","billing","creators","analytics","admin"].includes(page)){document.querySelector(".hero").hidden=true;$("studio").hidden=true;if(page==="creations")history();if(page==="public-library")openPublicLibrary();if(page==="settings")$("settingsBtn").click();if(page==="billing")openPlans();if(page==="creators")openCreators();if(page==="analytics")openAnalytics();if(page==="admin")openAdmin();}
 
 function creatorField(tag,label,value=""){
  const el=node(tag);el.setAttribute("label",label);el.value=String(value);return el
