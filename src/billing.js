@@ -13,6 +13,21 @@ export function activePro(data,{allowTest=false}={}){
  if(!Array.isArray(list))throw Error("Shopify did not return subscriptions.");
  return list.find(s=>s.name===PRO_PLAN&&s.status==="ACTIVE"&&(s.test===false||(allowTest&&s.test===true))&&s.lineItems?.some(x=>{const p=x.plan?.pricingDetails;return p?.__typename==="AppRecurringPricing"&&p.interval==="EVERY_30_DAYS"&&p.price?.currencyCode==="USD"&&[PRO_PRICE_CENTS/100,6.99].includes(Number(p.price.amount))}))||null;
 }
+// Shopify staff/review stores can have partnerDevelopment=false but Shopify
+// still creates a TEST charge even though the app requested a live charge.
+// Only accept that exception for an authenticated current installation, and
+// an exact charge ID we ourselves requested as live for this shop. A transferred
+// dev store's old test charge must not become a free production subscription.
+export async function activeInstallationPro(db,shop,data){
+ const development=billingTest(data);
+ const ordinary=activePro(data,{allowTest:false});
+ if(ordinary)return ordinary;
+ const test=activePro(data,{allowTest:true});
+ if(!test||test.test!==true)return null;
+ if(development)return test;
+ const {rows}=await db.query("select charge_id from creatorvex.billing_checkouts where shop=$1 and kind='pro' and test=false and charge_id=$2 limit 1",[shop,test.id]);
+ return rows.length?test:null;
+}
 export function planFromSubscription(s){
  if(!s)return free();
  return {plan:"creatorvex-pro",pro:true,available:true,trialEndsAt:null,trialDays:s.trialDays,subscriptionId:s.id,test:s.test,subscriptionCreatedAt:s.createdAt,currentPeriodEnd:s.currentPeriodEnd,subscriptionPriceCents:Math.round(Number(s.lineItems.find(x=>{const p=x.plan?.pricingDetails;return p?.__typename==="AppRecurringPricing"&&p.interval==="EVERY_30_DAYS"&&p.price?.currencyCode==="USD"&&[PRO_PRICE_CENTS/100,6.99].includes(Number(p.price.amount))}).plan.pricingDetails.price.amount)*100)};
@@ -37,7 +52,7 @@ export function decrypt(value,shop,secret){
 }
 export function creditPurchaseName(row){return "CreatorVex "+row.credits+" credits ["+row.id+"]"}
 export function verifiedPurchase(row,node){
- return node?.id===row.charge_id&&node.status==="ACTIVE"&&node.name===creditPurchaseName(row)&&node.test===row.test&&node.price?.currencyCode==="USD"&&Math.round(Number(node.price.amount)*100)===row.amount_cents;
+ return node?.id===row.charge_id&&node.status==="ACTIVE"&&node.name===creditPurchaseName(row)&&typeof node.test==="boolean"&&node.price?.currencyCode==="USD"&&Math.round(Number(node.price.amount)*100)===row.amount_cents;
 }
 export function proxyShop(url,secret,now=Date.now()){
  const p=new URL(url,"https://proxy.invalid").searchParams;

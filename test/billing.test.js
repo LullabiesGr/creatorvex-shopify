@@ -1,9 +1,9 @@
-import test from "node:test";import assert from "node:assert/strict";import {createHmac} from "node:crypto";import {readFileSync} from "node:fs";import {billingTest,PRO_PRICE_CENTS,TRIAL_DAYS,planFromSubscription,activePro,checkoutPrice,checkoutUrl,encrypt,decrypt,verifiedPurchase,creditPurchaseName,proxyShop} from "../src/billing.js";
+import test from "node:test";import assert from "node:assert/strict";import {createHmac} from "node:crypto";import {readFileSync} from "node:fs";import {billingTest,PRO_PRICE_CENTS,TRIAL_DAYS,planFromSubscription,activePro,activeInstallationPro,checkoutPrice,checkoutUrl,encrypt,decrypt,verifiedPurchase,creditPurchaseName,proxyShop} from "../src/billing.js";
 const sub={id:"gid://shopify/AppSubscription/1",name:"CreatorVex Pro",status:"ACTIVE",test:false,lineItems:[{plan:{pricingDetails:{__typename:"AppRecurringPricing",interval:"EVERY_30_DAYS",price:{amount:"14.99",currencyCode:"USD"}}}}]};
 const data=s=>({currentAppInstallation:{activeSubscriptions:[s]}});
 test("only exact active Pro grants access",()=>{assert.equal(activePro(data(sub)).id,sub.id);assert.equal(activePro(data({...sub,status:"FROZEN"})),null);assert.equal(activePro(data({...sub,test:true})),null);assert.ok(activePro(data({...sub,test:true}),{allowTest:true}));assert.equal(activePro(data({...sub,name:"Free"})),null)});
 test("credit checkout price and amount validation",()=>{assert.equal(checkoutPrice(10),200);assert.equal(checkoutPrice(50),1000);assert.throws(()=>checkoutPrice(9));assert.throws(()=>checkoutPrice(10.1));assert.throws(()=>checkoutPrice("10"))});
-test("verified purchase requires matching amount, shop-owned ID, name, test and active status",()=>{const row={id:"abc",charge_id:"gid://shopify/AppPurchaseOneTime/1",credits:10,amount_cents:200,test:false};const node={id:row.charge_id,status:"ACTIVE",name:creditPurchaseName(row),test:false,price:{amount:"2.00",currencyCode:"USD"}};assert.ok(verifiedPurchase(row,node));assert.ok(!verifiedPurchase(row,{...node,status:"PENDING"}));assert.ok(!verifiedPurchase(row,{...node,test:true}));assert.ok(!verifiedPurchase(row,{...node,price:{amount:"1.00",currencyCode:"USD"}}))});
+test("verified purchase requires matching amount, shop-owned ID, name, authoritative mode and active status",()=>{const row={id:"abc",charge_id:"gid://shopify/AppPurchaseOneTime/1",credits:10,amount_cents:200,test:false};const node={id:row.charge_id,status:"ACTIVE",name:creditPurchaseName(row),test:false,price:{amount:"2.00",currencyCode:"USD"}};assert.ok(verifiedPurchase(row,node));assert.ok(!verifiedPurchase(row,{...node,status:"PENDING"}));assert.ok(verifiedPurchase(row,{...node,test:true}));assert.ok(!verifiedPurchase(row,{...node,test:null}));assert.ok(!verifiedPurchase(row,{...node,id:"wrong"}));assert.ok(!verifiedPurchase(row,{...node,name:"wrong"}));assert.ok(!verifiedPurchase(row,{...node,price:{amount:"1.00",currencyCode:"USD"}}))});
 test("encrypted tokens and checkout URLs are authenticated and shop-bound",()=>{const v=encrypt({refresh_token:"test"},"a.myshopify.com","secret");assert.deepEqual(decrypt(v,"a.myshopify.com","secret"),{refresh_token:"test"});assert.throws(()=>decrypt(v,"b.myshopify.com","secret"));assert.throws(()=>decrypt(v,"a.myshopify.com","wrong"));assert.throws(()=>checkoutUrl("https://shopify.com.evil.test/"));assert.equal(checkoutUrl("https://admin.shopify.com/charge"),"https://admin.shopify.com/charge")});
 test("signed storefront query rejects tampering and stale request",()=>{const now=Date.parse("2026-12-01T12:00:00Z"),p=new URLSearchParams({shop:"example.myshopify.com",timestamp:String(now/1000),path_prefix:"/apps/creatorvex",logged_in_customer_id:""});const msg=[...p].map(([k,v])=>k+"="+v).sort().join("");p.set("signature",createHmac("sha256","secret").update(msg).digest("hex"));const url="/proxy/showcase-access?"+p;assert.equal(proxyShop(url,"secret",now),"example.myshopify.com");assert.equal(proxyShop(url.replace("example","other"),"secret",now),null);assert.equal(proxyShop(url,"secret",now+301000),null)});
 
@@ -77,4 +77,27 @@ test("explicit downgrade uses no proration and records only verified cancellatio
  assert.match(route,/if\(result\.appSubscription\.status==="CANCELLED"\)/);
  assert.match(route,/non_prorated_cancelled_at=coalesce/);
  assert.match(route,/await syncMonthlyCredits\(c,req.shop,plan\)/);
+});
+
+test("reviewer on non-development staff store: Shopify-confirmed test subscription created from a live request is Pro",async()=>{
+ const testSub={...sub,test:true},shop="review-shop.myshopify.com";
+ const payload={...data(testSub),shop:{plan:{partnerDevelopment:false}}};
+ let requestedLive=true;const db={query:async(sql,args)=>{
+  assert.match(sql,/shop=\$1 and kind='pro' and test=false and charge_id=\$2/);
+  assert.deepEqual(args,[shop,testSub.id]);return {rows:requestedLive?[{charge_id:testSub.id}]:[]}
+ }};
+ assert.equal(billingTest(payload),false); // checkout still requests live
+ const plan=planFromSubscription(await activeInstallationPro(db,shop,payload));
+ assert.equal(plan.pro,true);assert.equal(plan.test,true);
+ // No local match (old developer test after transfer, different shop or foreign charge) => no entitlement.
+ requestedLive=false;assert.equal(await activeInstallationPro(db,shop,payload),null);
+ requestedLive=true;
+ for(const status of ["PENDING","DECLINED","CANCELLED","EXPIRED","FROZEN"]){
+  assert.equal(await activeInstallationPro(db,shop,{...payload,...data({...testSub,status})}),null);
+ }
+ const malformed=structuredClone(testSub);malformed.lineItems[0].plan.pricingDetails.price.amount="0.00";
+ assert.equal(await activeInstallationPro(db,shop,{...payload,...data(malformed)}),null);
+ assert.equal(await activeInstallationPro(db,shop,{...payload,...data({...testSub,test:null})}),null);
+ assert.equal(await activeInstallationPro(db,shop,{...payload,...data(sub)}),sub);
+ assert.equal(await activeInstallationPro(db,shop,{...payload,shop:{plan:{partnerDevelopment:true}}}),testSub);
 });
