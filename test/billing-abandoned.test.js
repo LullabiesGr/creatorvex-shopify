@@ -60,3 +60,14 @@ test("cancel then retry creates a fresh Shopify charge and URL each time; active
  active=false;rows.push({id:"unknown",kind:"pro",status:"unknown"});
  await assert.rejects(attempt(),e=>e.statusCode===409);assert.equal(mutations,2);
 });
+
+test("Shopify forced test charge on a non-development store reconciles active, decline and cancel without false 409",async()=>{
+ const forced={...charge,test:true};
+ const active=await reconcileWith({remote:{...forced,status:"ACTIVE"}});
+ assert.match(active[0].sql,/set status='active'/);
+ const decline=await reconcileWith({remote:{...forced,status:"DECLINED"}});
+ assert.equal(decline[0].params[1],"declined");
+ const cancelled=await reconcileWith({stored:{...row,status:"active"},remote:{...forced,status:"CANCELLED"}});
+ assert.equal(cancelled[0].params[1],"canceled");
+ assert.deepEqual(await reconcileWith({remote:{...forced,test:undefined}}),[]);
+});

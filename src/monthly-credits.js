@@ -30,7 +30,7 @@ export async function syncMonthlyCredits(c,shop,plan){
  if(!plan.pro){
   await c.query("update creatorvex.pro_credit_grants set revoked_at=now(),remaining=0 where shop=$1 and period_end>now() and revoked_at is null",[shop]);return;
  }
- // The subscription has already been verified against Shopify, including development-store eligibility.
+ // The subscription has already been verified against Shopify, including Shopify-authorized staff test charges.
  // Only test period advancement is simulated; the trial and grant rules match production.
  if(typeof plan.test!=="boolean")return;
  await c.query("update creatorvex.pro_credit_grants set revoked_at=now(),remaining=0 where shop=$1 and test<>$2 and period_end>now() and revoked_at is null",[shop,plan.test]);

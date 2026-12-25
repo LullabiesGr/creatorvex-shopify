@@ -13,7 +13,8 @@
     "test": "node --test",
     "creator:add-default": "node --env-file-if-exists=.env scripts/add-default-creator.js",
     "test:recreate": "node --test integration/recreate.mjs",
-    "test:monthly-resubscribe": "node --test integration/monthly-resubscribe.mjs"
+    "test:monthly-resubscribe": "node --test integration/monthly-resubscribe.mjs",
+    "test:reviewer-billing": "node --test integration/reviewer-billing.mjs"
   },
   "dependencies": {
     "express": "5.1.0",

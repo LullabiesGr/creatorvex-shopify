@@ -7,7 +7,7 @@ import {installPurchaseTracking,redactPurchaseOrders} from "./purchase-tracking.
 import {installCreators,resolveCreator,ugcOptions,assertUgcConfirmation,assertCreatorCurrent,referencePrompt} from "./creators.js";
 import {stageVideo,removeGalleryReference,createPublishingAdmin,isRetryableFileState} from "./publish.js";
 import {sendVideoDownload} from "./video-download.js";
-import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activePro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
+import {PRO_PLAN,PRO_PRICE_CENTS,TRIAL_DAYS,billingTest,free,subscriptionQuery,activeInstallationPro,planFromSubscription,checkoutPrice,checkoutUrl,encrypt,decrypt,creditPurchaseName,verifiedPurchase,proxyShop} from "./billing.js";
 import {communityEarnings,ensureAccount,debitCredits,refundBeforeSubmission,CREDIT_VALUE_CENTS,generationCredits,WELCOME_CREDITS} from "./credits.js";
 import {syncMonthlyCredits,walletBalance,MONTHLY_PRO_CREDITS} from "./monthly-credits.js";
 import {persistVideoState,recoverVideoRefunds,rejectedVideo} from "./video-state.js";
@@ -89,7 +89,7 @@ app.get("/proxy/showcase-access",async(req,res)=>{
  try{
   let token,pro;
   if(hit&&hit.until>Date.now())pro=hit.pro;
-  else{token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});pro=Boolean(activePro(data,{allowTest:billingTest(data)}));cacheEntitlement(shop,pro);}
+  else{token=await offlineToken(shop);const data=await graphqlWithToken(shop,token,subscriptionQuery,{});pro=Boolean(await activeInstallationPro(db,shop,data));cacheEntitlement(shop,pro);}
   if(!pro){console.info("Showcase access: no active eligible Pro subscription");return res.json({pro:false})}
   if(productId!==undefined){token=token||await offlineToken(shop);const showcase=await publicShowcase((q,v)=>graphqlWithToken(shop,token,q,v),productId);return res.json({pro:true,showcase})}
   res.json({pro:true});
@@ -218,7 +218,7 @@ async function billingAdmin(req,query,variables){
 }
 async function currentPlan(req){
  const data=await billingAdmin(req,subscriptionQuery,{});
- const state=planFromSubscription(activePro(data,{allowTest:billingTest(data)}));
+ const state=planFromSubscription(await activeInstallationPro(db,req.shop,data));
  return state;
 }
 async function walletPlan(req){try{return await currentPlan(req)}catch{return {pro:false,available:false}}}
@@ -235,8 +235,12 @@ async function reconcile(req,{abandonPro=false,test}={}){
  const mode=test??await billingMode(req);
  const {rows}=await db.query("select * from creatorvex.billing_checkouts where shop=$1 and test=$2 and status in ('pending','abandoned','active') and charge_id is not null order by case when status='pending' then 0 when status='abandoned' then 1 else 2 end,created_at desc limit 50",[req.shop,mode]);
  for(const row of rows){
-  let charge;try{charge=(await billingAdmin(req,purchaseQuery,{id:row.charge_id})).node}catch{continue}
-  if(!charge||charge.id!==row.charge_id||charge.test!==row.test)continue;
+  let charge;try{charge=(await billingAdmin(req,purchaseQuery,{id:row.charge_id})).node}catch(e){console.warn("Billing charge verification unavailable",{shop:req.shop,kind:row.kind,code:e.statusCode||e.httpStatus||"error"});continue}
+  if(!charge||charge.id!==row.charge_id||typeof charge.test!=="boolean")continue;
+  // billing_checkouts.test records the mode requested by our app. Shopify
+  // can override it for staff stores. Reconcile this exact shop-owned charge
+  // using its authoritative status; never use the request flag for entitlement.
+  if(charge.test!==row.test)console.info("Shopify billing mode overridden",{shop:req.shop,kind:row.kind,requestedTest:row.test,actualTest:charge.test,status:charge.status});
   // Returning to billing abandons the local approval attempt, not the Shopify subscription.
   // Retain the Shopify charge ID and offer for reconciliation, but discard the abandoned Pro approval URL.
   if(abandonPro&&row.kind==="pro"&&row.status==="pending"&&charge.name===PRO_PLAN&&charge.status==="PENDING"){
@@ -249,7 +253,7 @@ async function reconcile(req,{abandonPro=false,test}={}){
     const claim=await c.query("update creatorvex.billing_checkouts set status='credited',confirmation_ciphertext=null,updated_at=now() where id=$1 and shop=$2 and status='pending' returning credits",[row.id,req.shop]);
     if(claim.rowCount)await c.query("update creatorvex.shop_accounts set credits=credits+$2 where shop=$1",[req.shop,claim.rows[0].credits]);
    });
-  }else if(row.kind==="pro"&&charge.status==="ACTIVE"&&charge.name===PRO_PLAN&&charge.test===row.test){
+  }else if(row.kind==="pro"&&charge.status==="ACTIVE"&&charge.name===PRO_PLAN){
    await db.query("update creatorvex.billing_checkouts set status='active',confirmation_ciphertext=null,updated_at=now() where id=$1 and status in ('pending','abandoned')",[row.id]);
   }else{
    const terminal={DECLINED:"declined",EXPIRED:"expired",CANCELLED:"canceled"}[charge.status];
@@ -274,7 +278,7 @@ app.get("/api/billing",async(req,res)=>{
  const profile=await shopProfile(req);await reserve(req.shop,c=>ensureAccount(c,req.shop,profile));const test=await billingMode(req);await reconcile(req,{abandonPro:true,test});
  const state=await currentPlan(req);entitlementCache.delete(req.shop);if(state.pro){try{await offlineToken(req.shop,req);cacheEntitlement(req.shop,true)}catch{state.storefrontUnavailable=true}}
  await reserve(req.shop,c=>syncMonthlyCredits(c,req.shop,state));
- res.json({...state,communityEarnings:await communityEarnings(db,req.shop),testMode:test,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
+ res.json({...state,communityEarnings:await communityEarnings(db,req.shop),testMode:state.pro?state.test:test,creditValueCents:CREDIT_VALUE_CENTS,welcomeCredits:WELCOME_CREDITS,monthlyCreditsPerCycle:MONTHLY_PRO_CREDITS});
 });
 app.post("/api/billing/start",async(req,res)=>{
  const kind=req.body?.kind;if(!["pro","credits"].includes(kind))throw fail(400,"Invalid checkout type.");
@@ -311,10 +315,10 @@ app.post("/api/billing/start",async(req,res)=>{
   let result;
   try{
    if(kind==="pro"){
-    const data=await billingAdmin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$replacement:AppSubscriptionReplacementBehavior!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,replacementBehavior:$replacement,lineItems:$items){appSubscription{id} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:TRIAL_DAYS,replacement:"STANDARD",items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
+    const data=await billingAdmin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$trial:Int!,$replacement:AppSubscriptionReplacementBehavior!,$items:[AppSubscriptionLineItemInput!]!){appSubscriptionCreate(name:$name,returnUrl:$url,test:$test,trialDays:$trial,replacementBehavior:$replacement,lineItems:$items){appSubscription{id test status} confirmationUrl userErrors{message}}}",{name:PRO_PLAN,url:returnUrl(req.shop),test,trial:TRIAL_DAYS,replacement:"STANDARD",items:[{plan:{appRecurringPricingDetails:recurringPricing(quote)}}]});
     result=data.appSubscriptionCreate;
    }else{
-    const data=await billingAdmin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
+    const data=await billingAdmin(req,"mutation($name:String!,$url:URL!,$test:Boolean!,$price:MoneyInput!){appPurchaseOneTimeCreate(name:$name,returnUrl:$url,test:$test,price:$price){appPurchaseOneTime{id test status} confirmationUrl userErrors{message}}}",{name:creditPurchaseName(row),url:returnUrl(req.shop),test,price:{amount:(amount/100).toFixed(2),currencyCode:"USD"}});
     result=data.appPurchaseOneTimeCreate;
    }
    if(result?.userErrors?.length&&!result?.appSubscription?.id&&!result?.appPurchaseOneTime?.id){
@@ -324,6 +328,8 @@ app.post("/api/billing/start",async(req,res)=>{
    }
    const id=kind==="pro"?result?.appSubscription?.id:result?.appPurchaseOneTime?.id;
    if(!id)throw Error("Missing Shopify charge ID.");
+   const createdCharge=kind==="pro"?result.appSubscription:result.appPurchaseOneTime;
+   if(typeof createdCharge.test==="boolean"&&createdCharge.test!==test)console.info("Shopify billing mode overridden at checkout",{shop:req.shop,kind,requestedTest:test,actualTest:createdCharge.test,status:createdCharge.status});
    const url=checkoutUrl(result.confirmationUrl);
    await c.query("update creatorvex.billing_checkouts set charge_id=$2,confirmation_ciphertext=$3,status='pending',updated_at=now() where id=$1",[row.id,id,encrypt(url,req.shop,billingSecret())]);
    return {confirmationUrl:url};
