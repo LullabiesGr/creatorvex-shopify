@@ -117,19 +117,19 @@ function mutationFeedback(path,body){
  if(path==="admin/recreate/manage")return "Library updated";
  return null;
 }
-async function api(path,body){
- const feedback=mutationFeedback(path,body);
+async function api(path,body,{quiet=false,timeout=0}={}){
+ const feedback=!quiet&&mutationFeedback(path,body);
  try{
   for(let i=0;i<30&&!window.shopify?.idToken;i++)await new Promise(r=>setTimeout(r,200));
   if(!window.shopify?.idToken)throw Error("Shopify App Bridge could not initialize. Open the app from Shopify Admin.");
   const send=async()=>{
    const token=await window.shopify.idToken();
-   return fetch("/api/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+   return fetch("/api/"+path,{...(timeout?{signal:AbortSignal.timeout(timeout)}:{}),method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
   };
   // App Bridge normally refreshes and retries automatically. If it returns
   // a marked pre-mutation 401, make one bounded retry with a new ID token.
   const r=isPublishingPath(path)?await retryPublishingSession(send):await send();
-  const data=await r.json();if(!r.ok)throw Error(data.error||"Request failed");
+  const data=await r.json();if(!r.ok)throw Object.assign(Error(data.error||"Request failed"),{status:r.status});
   if(feedback){
    if(/^(jobs|previews)\/[^/]+\/publish$/.test(path)){
     if(data.status==="published")toast("Media added to product gallery");
@@ -940,8 +940,36 @@ async function openAnalytics(){
  period.addEventListener("change",refresh);refresh();
 }
 
+const imageShowcasePublisher=createShowcasePublisher({
+ media:"image",
+ async request(id,layout){
+  const path="previews/"+id;
+  try{
+   return await api(path+"/publish",{destination:"showcase",layout},{quiet:true,timeout:90000});
+  }catch(error){
+   if(error.status===401)throw Error("Reopen CreatorVex from Shopify Admin to refresh your session.");
+   if(error.status>=400&&error.status<500&&error.status!==429)throw error;
+   // A lost response can follow a successful write. Reconcile with reads only.
+   for(let i=0;i<4;i++){
+    if(i)await new Promise(resolve=>setTimeout(resolve,2000));
+    let state;
+    try{state=await api(path+"/showcase",undefined,{timeout:12000})}catch{continue}
+    if(state.added)return {status:"showcase_published",added:true,count:state.count,layout:state.layout};
+    if(state.publishStatus==="uploading"||state.publishStatus==="linking")return {status:"processing"};
+    if(state.publishStatus==="unknown")throw Error("Check Shopify Files before trying again. The previous upload could not be confirmed.");
+   }
+   throw Error("Publication could not be confirmed. Reload the showcase to check the image before retrying.");
+  }
+ }
+});
+
 function renderSavedPreviewCards(root,rows){
  root.replaceChildren();
+ // All cards on the current page belong to the same selected product.
+ const counters=new Set();
+ function updateCount(count){
+  for(const counter of counters)counter.textContent=count+" media item"+(count===1?"":"s")+" published to this product's showcase.";
+ }
    for(const p of rows){
     const card=node("article",null,"tile saved-preview-card"),img=node("img");img.src=p.reference_url;img.alt=p.product_title||"Saved preview";img.loading="lazy";
     card.append(img,node("h3",p.product_title||"Scene preview"),node("p",p.concept_title||"Saved AI image"),node("small",new Date(p.created_at).toLocaleString()));
@@ -950,7 +978,7 @@ function renderSavedPreviewCards(root,rows){
     const download=button("Download",async()=>{try{const row=await api("previews/"+p.id);if(!row.image_url)throw Error("Image unavailable.");const a=node("a");a.href=row.image_url;a.download="creatorvex-preview-"+p.id+".jpg";document.body.append(a);a.click();a.remove()}catch(e){notice(e.message,true)}},"secondary");
     actions.append(open,download,reuseButton("image",p.id,card));card.append(actions);
     const status=node("p",p.gallery_published?"Added to product gallery":p.image_publish_error||"","image-publish-status");
-    let working=false;const gallery=button(p.gallery_published?"Remove from product gallery":"Add to product page",()=>p.gallery_published?removeImageGallery():publishImage("gallery"),"secondary");
+    let working=false;const gallery=button(p.gallery_published?"Remove from product gallery":"Add to product page",()=>p.gallery_published?removeImageGallery():publishGalleryImage(),"secondary");
     gallery.disabled=["unknown","uploading","linking"].includes(p.image_publish_status);
     async function removeImageGallery(){
      if(working||gallery.disabled)return;
@@ -960,29 +988,96 @@ function renderSavedPreviewCards(root,rows){
      finally{working=false;gallery.disabled=false;showcase.disabled=false}
     }
     const showcase=button("Add to Showcase",()=>toggleShowcase(),"secondary"),showcasePanel=node("div",null,"image-showcase-panel");showcasePanel.hidden=true;
-    async function publishImage(destination,layout="carousel"){
-     if(working||!confirm(destination==="gallery"?"Add this AI image to the original product gallery? Existing images remain unchanged.":"Publish this AI image to the product showcase? Review the image for accuracy first."))return;
+    async function publishGalleryImage(){
+     if(working||!confirm("Add this AI image to the original product gallery? Existing images remain unchanged."))return;
      working=true;gallery.disabled=true;showcase.disabled=true;for(const b of showcasePanel.querySelectorAll("s-button"))b.disabled=true;
      try{for(let i=0;i<30&&card.isConnected;i++){
-      status.textContent="Uploading or preparing Shopify image…";const result=await api("previews/"+p.id+"/publish",{destination,layout});
+      status.textContent="Uploading or preparing Shopify image…";const result=await api("previews/"+p.id+"/publish",{destination:"gallery",layout:"carousel"});
       p.image_publish_status=result.status;
       if(result.status==="published"){p.gallery_published=true;gallery.textContent="Remove from product gallery";status.textContent="Image added to product gallery.";return}
-      if(result.status==="showcase_published"){status.textContent="Image added to showcase.";await loadShowcase();return}
       if(result.status!=="processing"){status.textContent=result.error||"Status: "+result.status;return}
       await new Promise(r=>setTimeout(r,4000));
      }status.textContent="Still processing. Use the same button again to resume."}
      catch(e){status.textContent=e.message}
      finally{working=false;gallery.disabled=["unknown","uploading","linking"].includes(p.image_publish_status);showcase.disabled=false;for(const b of showcasePanel.querySelectorAll("s-button"))b.disabled=false}
     }
+    status.setAttribute("role","status");
+    function lockImageControls(busy){
+     working=busy;
+     gallery.disabled=busy||["unknown","uploading","linking"].includes(p.image_publish_status);
+     showcase.disabled=busy;
+    }
+    const counter=node("p");
+    counters.add(counter);
+    function renderImageShowcase(state){
+     showcase.textContent=state.added?"Manage Showcase":"Add to Showcase";
+     updateCount(state.count);
+     showcasePanel.replaceChildren(counter);
+     if(state.added){
+      const remove=button("Remove from showcase",async()=>{
+       if(working)return;
+       lockImageControls(true);remove.disabled=true;status.textContent="Removing image from showcase…";
+       try{
+        const result=await api("previews/"+p.id+"/showcase",{action:"remove"});
+        status.textContent="Removed from showcase.";
+        updateCount(result.count);
+        if(state.billing)renderImageShowcase({...state,...result});
+        else{lockImageControls(false);await loadShowcase()}
+       }catch(e){status.textContent=e.message}
+       finally{lockImageControls(false);remove.disabled=false}
+      },"secondary");
+      showcasePanel.append(node("small","Removing this image keeps the Shopify file and product gallery unchanged."),remove);
+     }else if(state.billing?.pro){
+      const add=button("Publish image to showcase",()=>{
+       if(working)return;
+       trackImageShowcase(imageShowcasePublisher.start(p.id,state.layout),state);
+      });
+      showcasePanel.append(node("small","Review the image for accuracy before publishing."),add);
+     }else showcasePanel.append(node("p","CreatorVex Pro is required for Showcase."),button("View plans",openPlans,"secondary"));
+    }
+    async function trackImageShowcase(task,state){
+     lockImageControls(true);
+     showcase.textContent="Publishing…";
+     showcasePanel.setAttribute("aria-busy","true");
+     showcasePanel.replaceChildren(loading("Adding image to showcase…"));
+     const progress=()=>{status.textContent=task.message};
+     progress();
+     const unsubscribe=imageShowcasePublisher.watch(p.id,progress);
+     try{
+      await task.promise;
+      if(!card.isConnected)return;
+      if(task.result){
+       p.image_publish_status="ready";
+       status.textContent="Image added to showcase.";
+       toast(status.textContent);
+       renderImageShowcase({...state,...task.result});
+      }else{
+       showcase.textContent="Add to Showcase";
+       status.textContent=task.error;
+       showcasePanel.replaceChildren(button("Reload showcase",loadShowcase,"secondary"));
+      }
+     }finally{
+      unsubscribe();imageShowcasePublisher.clear(p.id);
+      showcasePanel.setAttribute("aria-busy","false");lockImageControls(false);
+     }
+    }
     async function loadShowcase(){
+     if(working)return;
+     lockImageControls(true);
      showcasePanel.replaceChildren(loading("Loading product showcase…"));
-     try{const state=await api("previews/"+p.id+"/showcase");showcasePanel.replaceChildren(node("p",state.count+" media item(s) in this product's showcase."));
-      if(state.added){const remove=button("Remove from showcase",async()=>{if(working||!confirm("Remove image from Showcase? The product gallery and Shopify file remain unchanged."))return;working=true;remove.disabled=true;try{await api("previews/"+p.id+"/showcase",{action:"remove"});status.textContent="Removed from showcase.";await loadShowcase()}catch(e){status.textContent=e.message}finally{working=false;remove.disabled=false}},"secondary");showcasePanel.append(remove)}
-      else if(state.billing?.pro){const s=await api("showcase-settings");showcasePanel.append(button("Publish image to showcase",()=>publishImage("showcase",s.layout)))}
-      else showcasePanel.append(node("p","CreatorVex Pro is required for Showcase."),button("View plans",openPlans,"secondary"));
-     }catch(e){showcasePanel.replaceChildren(node("p",e.message))}
+     try{
+      const state=await api("previews/"+p.id+"/showcase",undefined,{timeout:20000});
+      status.textContent=state.added?"Image added to showcase.":state.galleryPublished?"Added to product gallery":"";
+      if(!state.added&&state.billing?.pro&&!state.count){
+       try{state.layout=(await api("showcase-settings",undefined,{timeout:10000})).layout||state.layout}catch{ /* Keep the product layout. */ }
+      }
+      renderImageShowcase(state);
+     }catch{showcasePanel.replaceChildren(node("p","Showcase unavailable. Check your connection and try again."),button("Reload showcase",loadShowcase,"secondary"))}
+     finally{lockImageControls(false)}
     }
     async function toggleShowcase(){if(working)return;showcasePanel.hidden=!showcasePanel.hidden;if(!showcasePanel.hidden)await loadShowcase()}
+    const pending=imageShowcasePublisher.get(p.id);
+    if(pending?.running){showcasePanel.hidden=false;trackImageShowcase(pending)}
     const publishing=node("div",null,"creator-actions");publishing.append(gallery,showcase);card.append(status,publishing,showcasePanel);root.append(card)
    }
 }

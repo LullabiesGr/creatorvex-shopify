@@ -11,7 +11,7 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro,publ
  }
  app.get("/api/previews/:id/showcase",async(req,res)=>{
   const row=await owned(req),{config}=await getShowcase((q,v)=>admin(req,q,v),row.product_id);
-  res.json({added:(config.images||[]).some(x=>x.id===row.shopify_file_id),count:showcaseCount(config),layout:config.layout,billing:await currentPlan(req),galleryPublished:row.gallery_published});
+  res.json({added:(config.images||[]).some(x=>x.id===row.shopify_file_id),count:showcaseCount(config),layout:config.layout,publishStatus:row.image_publish_status,billing:await currentPlan(req),galleryPublished:row.gallery_published});
  });
  app.post("/api/previews/:id/showcase",async(req,res)=>{
   const row=await owned(req);
@@ -31,10 +31,11 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro,publ
   const destination=req.body?.destination,layout=req.body?.layout??"carousel";
   if(!["gallery","showcase"].includes(destination)||!layouts.includes(layout))throw fail(400,"Invalid publishing option.");
   const row=await owned(req,true),id=row.id,shop=req.shop;
-  if(destination==="showcase")await requirePro(req);
+  if(destination==="showcase"){console.info("Image showcase publish requested",{previewId:id});await requirePro(req)}
   const a=await publishingAdmin(req);
   const update=(status,error=null,fileId=null,gallery=false)=>db.query("update creatorvex.scene_previews set image_publish_status=$3,image_publish_error=$4,shopify_file_id=coalesce($5,shopify_file_id),gallery_published=gallery_published or $6 where id=$1 and shop=$2",[id,shop,status,error,fileId,gallery]);
   if(destination==="gallery"&&row.gallery_published)return res.json({status:"published"});
+  if(destination==="showcase"&&["uploading","linking"].includes(row.image_publish_status))return res.json({status:"processing"});
   if(["uploading","linking","unknown"].includes(row.image_publish_status))return res.json({status:row.image_publish_status,error:"An earlier operation is unresolved. Check Shopify Files or the product gallery before retrying."});
   const scopes=await a("query { currentAppInstallation { accessScopes { handle } } }",{}),granted=new Set(scopes.currentAppInstallation?.accessScopes?.map(x=>x.handle));
   if(!granted.has("write_products")||!granted.has("write_files"))throw fail(403,"Approve write_products and write_files permissions first.");
@@ -43,7 +44,7 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro,publ
   let fileId=row.shopify_file_id;
   if(!fileId){
    const claim=await db.query("update creatorvex.scene_previews set image_publish_status='uploading',image_publish_error=null where id=$1 and shop=$2 and shopify_file_id is null and image_publish_status in ('not_published','failed') returning id",[id,shop]);
-   if(!claim.rowCount)return res.json({status:"uploading"});
+   if(!claim.rowCount)return res.json({status:destination==="showcase"?"processing":"uploading"});
    let source;try{source=await stageImage(row.image_bytes,id,a)}catch{await update("failed","Image staging failed.");throw fail(502,"Could not upload the image to Shopify. Try again.")}
    try{
     const result=(await a("mutation($files:[FileCreateInput!]!){fileCreate(files:$files){files{id fileStatus} userErrors{message}}}",{files:[{originalSource:source,contentType:"IMAGE",alt:(row.product_title+" - AI product image").slice(0,200),filename:"creatorvex-preview-"+id+".jpg",duplicateResolutionMode:"RAISE_ERROR"}]})).fileCreate;
@@ -56,9 +57,19 @@ export function installImagePublishing(app,{db,admin,currentPlan,requirePro,publ
   if(check.node?.fileStatus==="FAILED"||!check.node){await update("failed","Shopify image missing or failed.");return res.json({status:"failed",error:"Shopify image is missing or processing failed. Check Files."})}
   if(check.node.fileStatus!=="READY"||!check.node.image?.url)return res.json({status:"processing"});
   if(destination==="showcase"){
-   const config=await updateShowcase(a,row.product_id,{action:"add",layout,fileId,image:imageEntry(check.node,row.product_title)});
+   await updateShowcase(a,row.product_id,{action:"add",layout,fileId,image:imageEntry(check.node,row.product_title)});
+   // Read the saved product field, not the proposed value returned by updateShowcase.
+   let config;
+   for(let i=0;i<3;i++){
+    config=(await getShowcase(a,row.product_id)).config;
+    if(config.images?.some(image=>image.id===fileId))break;
+    if(i===2)throw fail(502,"Shopify did not confirm the image in this showcase. Reopen or retry to reuse the uploaded file.");
+    await new Promise(resolve=>setTimeout(resolve,500));
+   }
    await db.query("update creatorvex.scene_previews set image_publish_status='ready',image_publish_error=null where id=$1 and shop=$2 and image_publish_status in ('processing','failed')",[id,shop]);
-   return res.json({status:"showcase_published",count:showcaseCount(config)});
+   const count=showcaseCount(config);
+   console.info("Image showcase publish verified",{previewId:id,count});
+   return res.json({status:"showcase_published",added:true,count,layout:config.layout});
   }
   const claim=await db.query("update creatorvex.scene_previews set image_publish_status='linking' where id=$1 and shop=$2 and not gallery_published and image_publish_status in ('processing','ready','failed') returning id",[id,shop]);
   if(!claim.rowCount)return res.json({status:"linking"});
